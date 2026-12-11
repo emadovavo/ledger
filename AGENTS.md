@@ -164,9 +164,10 @@ alone does not require a new page. Check audit-contract maintenance separately:
 when a trigger in `docs/technical/contributing/ai-audit.md` fires, keep the
 manifest and companion synchronized in the same PR.
 
-- New or changed durable architectural invariant: update the owning subsystem contract under `docs/technical/architecture/`.
-- API endpoint change: update `docs/technical/contributing/api-comparison.md`; update `openapi.yml` for HTTP changes; update `docs/technical/contributing/v2-to-v3-endpoint-map.json` when a route it names changes.
-- CLI behavior/flag/command change: update `docs/ops/cli.md`.
+Use the [documentation maintenance guide](docs/technical/contributing/documentation.md)
+to choose the owning source, correct existing copies, and repair drift already
+present on the target branch independently of unrelated code work.
+
 - Changed interface/behavior contract: update code comments that describe it.
 - Preserve the RC compatibility, migration and changelog obligations in the release-status section above.
 - Durability and recovery documentation must state the actual in-memory mutation order, durable-write order, and residual state after failure; do not describe the intended end state as if it were the execution sequence.
@@ -197,7 +198,9 @@ the exact command and worktree path. See
 A task is not complete when the code merely looks correct. Before handing work to another agent or a human reviewer:
 
 1. finish the requested implementation and documentation;
-2. run the canonical baseline validation with `bash scripts/agent-check`;
+2. run the canonical baseline validation. A passing `agent-check-pr` includes
+   this baseline for the same candidate. Use `bash scripts/agent-check` for
+   standalone feedback;
 3. run tests appropriate to the touched subsystem and risk level;
 4. inspect the final diff for unrelated or generated changes;
 5. perform a self-review against the task, loaded subsystem docs, and the invariants above;
@@ -209,7 +212,8 @@ race and subsystem gates are selected from the real diff. Run
 CI owns broad clean validation before merge.
 
 Before an ordinary agent push, use `scripts/agent-push` with the exact PR base
-SHA. It runs `agent-check-pr` in the pinned Nix environment, then refuses to
+SHA. Use the same dedicated worktree for implementation, validation, and
+publication. The push command runs `agent-check-pr` in the pinned Nix environment, then refuses to
 push if validation failed or normalization changed the worktree. Do not replace
 this gate with `gofmt`, package tests, or the faster `agent-check` baseline. If
 Nix is unavailable, stop before pushing. A conflict rebase that requires a

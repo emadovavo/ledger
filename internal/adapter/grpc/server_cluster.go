@@ -217,7 +217,7 @@ func (impl *ClusterServiceServerImpl) BeginDrain(ctx context.Context, req *clust
 		if currentEpoch != req.GetEpoch() {
 			return nil, status.Error(codes.FailedPrecondition, "cluster is already draining under another epoch")
 		}
-		decision, err := impl.node.BeginDrain(ctx, req.GetEpoch(), nil, 0)
+		decision, err := impl.node.BeginDrain(ctx, req.GetEpoch(), nil, 0, nil)
 		if err != nil {
 			return nil, drainBeginError(err)
 		}
@@ -225,12 +225,12 @@ func (impl *ClusterServiceServerImpl) BeginDrain(ctx context.Context, req *clust
 		return &clusterpb.BeginDrainResponse{CutoffIndex: decision.GetIndex(), Members: decision.GetMembers()}, nil
 	}
 	var decision *raftcmdpb.DrainState
-	err := impl.node.WithStableDrainMembership(ctx, func() error {
+	err := impl.node.WithStableDrainMembership(ctx, func(ctx context.Context, lock *raftmembership.SubmitLock) error {
 		members, term, err := impl.preflightDrainMembers(ctx, false)
 		if err != nil {
 			return err
 		}
-		decision, err = impl.node.BeginDrain(ctx, req.GetEpoch(), members, term)
+		decision, err = impl.node.BeginDrain(ctx, req.GetEpoch(), members, term, lock)
 
 		return err
 	})
@@ -260,12 +260,12 @@ func (impl *ClusterServiceServerImpl) EndDrain(ctx context.Context, req *cluster
 		return leader.EndDrain(ctx, req)
 	}
 	var decision *raftcmdpb.DrainState
-	err := impl.node.WithStableDrainMembership(ctx, func() error {
+	err := impl.node.WithStableDrainMembership(ctx, func(ctx context.Context, lock *raftmembership.SubmitLock) error {
 		_, term, err := impl.preflightDrainMembers(ctx, true)
 		if err != nil {
 			return err
 		}
-		decision, err = impl.node.EndDrain(ctx, req.GetEpoch(), term)
+		decision, err = impl.node.EndDrain(ctx, req.GetEpoch(), term, lock)
 
 		return err
 	})
@@ -334,6 +334,12 @@ func drainPeerPreflightError(ctx context.Context, id uint64, err error) error {
 }
 
 func drainBeginError(err error) error {
+	// A force removal preempted the drain before it proposed its marker. The
+	// wrapped error may carry a peer's Canceled status from the preflight;
+	// report the standard retryable code instead.
+	if errors.Is(err, raftmembership.ErrConfChangePreempted) {
+		return status.Error(codes.Unavailable, err.Error())
+	}
 	if _, ok := status.FromError(err); ok {
 		return err
 	}
@@ -753,7 +759,7 @@ func (impl *ClusterServiceServerImpl) Backup(ctx context.Context, req *clusterpb
 		return nil, err
 	}
 
-	result, err := impl.backupOrchestra.RunFull(ctx, dst, storage, backupCredentials(req.GetStorage()))
+	result, err := impl.backupOrchestra.RunBackup(ctx, dst, storage, backupCredentials(req.GetStorage()))
 	if err != nil {
 		if errors.Is(err, state.ErrBackupInProgress) {
 			return nil, fmt.Errorf("backup already in progress for this destination: %w", err)
@@ -789,7 +795,7 @@ func (impl *ClusterServiceServerImpl) StartBackup(ctx context.Context, req *clus
 	if err != nil {
 		return nil, err
 	}
-	job, err := impl.backupOrchestra.StartFull(ctx, dst, storage, backupCredentials(req.GetStorage()))
+	job, err := impl.backupOrchestra.StartBackup(ctx, dst, storage, backupCredentials(req.GetStorage()))
 	if err != nil {
 		return nil, fmt.Errorf("start backup: %w", err)
 	}
@@ -832,47 +838,6 @@ func backupFileCount(count int) uint32 {
 	}
 
 	return uint32(count) // #nosec G115 -- The preceding checks bound count to the uint32 range.
-}
-
-func (impl *ClusterServiceServerImpl) IncrementalBackup(ctx context.Context, req *clusterpb.IncrementalBackupRequest) (*clusterpb.IncrementalBackupResponse, error) {
-	// Incremental used to skip the leader-routing step because log/audit
-	// sequences are identical across replicas. Now the FSM owns the
-	// destination slot and only the leader can drive a Raft proposal,
-	// so we forward like the full path.
-	if !impl.node.IsLeader() {
-		client, err := impl.leaderClient()
-		if err != nil {
-			return nil, err
-		}
-
-		return client.IncrementalBackup(ctx, req)
-	}
-
-	storage, dst, err := impl.extractBackupDestination(req.GetStorage(), req.GetBasePath(), req.GetBucketId())
-	if err != nil {
-		return nil, err
-	}
-
-	// Preserve the published RPC while making every new backup a checkpoint.
-	// The old response has no file counters; its export counters remain zero.
-	result, err := impl.backupOrchestra.RunFull(ctx, dst, storage, backupCredentials(req.GetStorage()))
-	if err != nil {
-		if errors.Is(err, state.ErrBackupInProgress) {
-			return nil, fmt.Errorf("backup already in progress for this destination: %w", err)
-		}
-
-		return nil, fmt.Errorf("backup failed: %w", err)
-	}
-
-	return &clusterpb.IncrementalBackupResponse{
-		LogEntriesExported:   0,
-		AuditEntriesExported: 0,
-		SegmentsUploaded:     0,
-		OrphansDeleted:       backupFileCount(result.OrphansDeleted),
-		DurationMs:           result.Duration.Milliseconds(),
-		LastLogSequence:      result.LastLogSequence,
-		LastAuditSequence:    result.LastAuditSequence,
-	}, nil
 }
 
 func RegisterClusterService(registrar ggrpc.ServiceRegistrar, clusterServiceServer clusterpb.ClusterServiceServer) {
