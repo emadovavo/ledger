@@ -93,8 +93,15 @@ The ConfState replay index is local WAL metadata. The node records it in the
 local snapshot file and its WAL record, then strips it from snapshots handed
 to Raft. Old readers ignore the field. The recorded index changes startup
 replay on upgraded nodes. Configuration entries and FSM application retain
-their existing encoding and behavior on mixed-version clusters. This repair
-requires no capability activation.
+their existing encoding and behavior on mixed-version clusters.
+
+Forced-removal replication uses the existing `ConfChangeRemoveNode` entry,
+including its existing incarnation context. Its pending key is cluster-local
+coordination state. Old binaries ignore the key and continue applying peer
+deletion and tombstones from the same entry. They do not enforce the new
+ordinal admission fence or start reconciliation. An upgraded reconciler
+skips any node ID already configured by an older leader. These changes
+require no capability activation.
 
 ## Capabilities that change FSM semantics
 

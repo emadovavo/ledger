@@ -3624,6 +3624,14 @@ func (node *Node) addLearnerWithCapabilities(ctx context.Context, nodeID uint64,
 				})
 			}
 		}
+		pending, err := node.membership.PeerStore().HasPendingForceRemovalForNode(nodeID)
+		if err != nil {
+			return fmt.Errorf("checking forced removal of node %d: %w", nodeID, err)
+		}
+		if pending {
+			return ErrForceRemovalReplicationPending
+		}
+
 		if node.drainActiveOrPending() {
 			return domain.ErrMaintenanceMode
 		}
