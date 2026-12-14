@@ -2065,6 +2065,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 		var scriptVars map[string]string
 		isReference := false
 		var journal domain.PreparationReadJournal
+		outcome := raftcmdpb.PreparationReadJournal_READY
 
 		// Resolve ScriptReference for planning only (parse, dependency discovery,
 		// preload). The accepted order is NOT mutated — its selector ("latest" or
@@ -2196,12 +2197,12 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 				}
 			}
 
-			orderTechnical(order).NumscriptPlanningFailed = true
+			outcome = raftcmdpb.PreparationReadJournal_REPLAN
 		}
 
 		declareScriptCoverage(p, orderNeeds, discovered)
 
-		orderTechnical(order).PreparationReadJournal = &raftcmdpb.PreparationReadJournal{Reads: journal.Reads()}
+		orderTechnical(order).PreparationReadJournal = &raftcmdpb.PreparationReadJournal{Reads: journal.Reads(), Outcome: outcome}
 
 		// For references: preload the content for the version admission observed
 		// (the discovered greatest for "latest", or the exact semver). The FSM

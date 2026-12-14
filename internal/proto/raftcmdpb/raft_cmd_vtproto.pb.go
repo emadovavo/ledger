@@ -67,7 +67,6 @@ func (m *OrderTechnical) CloneVT() *OrderTechnical {
 	}
 	r := new(OrderTechnical)
 	r.PreloadUnavailable = m.PreloadUnavailable
-	r.NumscriptPlanningFailed = m.NumscriptPlanningFailed
 	r.PreparationReadJournal = m.PreparationReadJournal.CloneVT()
 	if rhs := m.CoverageBits; rhs != nil {
 		tmpBytes := make([]byte, len(rhs))
@@ -90,6 +89,7 @@ func (m *PreparationReadJournal) CloneVT() *PreparationReadJournal {
 		return (*PreparationReadJournal)(nil)
 	}
 	r := new(PreparationReadJournal)
+	r.Outcome = m.Outcome
 	if rhs := m.Reads; rhs != nil {
 		tmpContainer := make([][]byte, len(rhs))
 		for k, v := range rhs {
@@ -2520,9 +2520,6 @@ func (this *OrderTechnical) EqualVT(that *OrderTechnical) bool {
 	if this.PreloadUnavailable != that.PreloadUnavailable {
 		return false
 	}
-	if this.NumscriptPlanningFailed != that.NumscriptPlanningFailed {
-		return false
-	}
 	if !this.PreparationReadJournal.EqualVT(that.PreparationReadJournal) {
 		return false
 	}
@@ -2550,6 +2547,9 @@ func (this *PreparationReadJournal) EqualVT(that *PreparationReadJournal) bool {
 		if string(vx) != string(vy) {
 			return false
 		}
+	}
+	if this.Outcome != that.Outcome {
+		return false
 	}
 	return string(this.unknownFields) == string(that.unknownFields)
 }
@@ -6687,17 +6687,7 @@ func (m *OrderTechnical) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= size
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
 		i--
-		dAtA[i] = 0x22
-	}
-	if m.NumscriptPlanningFailed {
-		i--
-		if m.NumscriptPlanningFailed {
-			dAtA[i] = 1
-		} else {
-			dAtA[i] = 0
-		}
-		i--
-		dAtA[i] = 0x18
+		dAtA[i] = 0x1a
 	}
 	if m.PreloadUnavailable {
 		i--
@@ -6748,6 +6738,11 @@ func (m *PreparationReadJournal) MarshalToSizedBufferVT(dAtA []byte) (int, error
 	if m.unknownFields != nil {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
+	}
+	if m.Outcome != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.Outcome))
+		i--
+		dAtA[i] = 0x10
 	}
 	if len(m.Reads) > 0 {
 		for iNdEx := len(m.Reads) - 1; iNdEx >= 0; iNdEx-- {
@@ -12848,9 +12843,6 @@ func (m *OrderTechnical) SizeVT() (n int) {
 	if m.PreloadUnavailable {
 		n += 2
 	}
-	if m.NumscriptPlanningFailed {
-		n += 2
-	}
 	if m.PreparationReadJournal != nil {
 		l = m.PreparationReadJournal.SizeVT()
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
@@ -12870,6 +12862,9 @@ func (m *PreparationReadJournal) SizeVT() (n int) {
 			l = len(b)
 			n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 		}
+	}
+	if m.Outcome != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.Outcome))
 	}
 	n += len(m.unknownFields)
 	return n
@@ -15660,26 +15655,6 @@ func (m *OrderTechnical) UnmarshalVT(dAtA []byte) error {
 			}
 			m.PreloadUnavailable = bool(v != 0)
 		case 3:
-			if wireType != 0 {
-				return fmt.Errorf("proto: wrong wireType = %d for field NumscriptPlanningFailed", wireType)
-			}
-			var v int
-			for shift := uint(0); ; shift += 7 {
-				if shift >= 64 {
-					return protohelpers.ErrIntOverflow
-				}
-				if iNdEx >= l {
-					return io.ErrUnexpectedEOF
-				}
-				b := dAtA[iNdEx]
-				iNdEx++
-				v |= int(b&0x7F) << shift
-				if b < 0x80 {
-					break
-				}
-			}
-			m.NumscriptPlanningFailed = bool(v != 0)
-		case 4:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field PreparationReadJournal", wireType)
 			}
@@ -15798,6 +15773,25 @@ func (m *PreparationReadJournal) UnmarshalVT(dAtA []byte) error {
 			m.Reads = append(m.Reads, make([]byte, postIndex-iNdEx))
 			copy(m.Reads[len(m.Reads)-1], dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
+		case 2:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Outcome", wireType)
+			}
+			m.Outcome = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.Outcome |= PreparationReadJournal_Outcome(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])

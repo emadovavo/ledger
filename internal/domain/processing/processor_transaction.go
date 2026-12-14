@@ -188,7 +188,7 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 		advancedTransactionID = advanced
 	}
 
-	if ctx.NumscriptPlanningFailed {
+	if ctx.PreparationOutcome == raftcmdpb.PreparationReadJournal_REPLAN {
 		return nil, replanFailedScript(s, ctx.NumscriptCache, ledger, force, script, ctx.PreparationReads)
 	}
 

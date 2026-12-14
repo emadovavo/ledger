@@ -330,7 +330,8 @@ Schema 4 requires the fresh-storage cutover for RC.7. Stop
 every RC.6 voter, retain its data and WAL volumes only for rollback, and start
 RC.7 on separate empty volumes. RC.7 removes the Numscript aggregate input
 hash, input checkpoints, and standalone revert digest. The remaining
-`OrderTechnical` fields use tags 1 through 4. Earlier RC.7
+`OrderTechnical` fields use tags 1 through 3. The journal outcome selects
+re-planning for deferred failures. Earlier RC.7
 development builds with the previous layout also need separate empty data
 and WAL directories when moving to this layout. The same applies to development
 clusters that activated the experimental preparation journal capability.
@@ -940,7 +941,7 @@ See [the replay contract](../technical/architecture/subsystems/admission/idempot
 A reference that resolves but whose script cannot be planned follows the same
 rule under an idempotency key. When no balance or metadata read caused the
 failure, RC.7 leaders forward the order with
-`OrderTechnical.numscript_planning_failed` instead of refusing it, for an exact
+a `REPLAN` preparation journal instead of refusing it, for an exact
 version and for `latest`. A retry whose key holds a `NUMSCRIPT_NOT_FOUND`
 frozen while the version was missing replays it; RC.6 returned the planning
 error instead. A fresh keyed request keeps the failure's reason and details,
@@ -991,16 +992,14 @@ transaction costs: the script's reads at admission, its coverage in the Raft
 entry and the preload of those keys. Bulk re-submissions of scripted
 transactions that rely on the skip are slower than on RC.6.
 
-The forwarded order carries the new internal field
-`OrderTechnical.numscript_planning_failed`, with the preparation journal of the
-values planning read. RC.6 voters ignore the marker and would execute the
+The forwarded order carries a `REPLAN` preparation journal with the values
+planning read. RC.6 voters ignore the marker and would execute the
 script, and they fail a `preload_unavailable` order before its reference
 check. This change therefore depends on the stopped RC.6 to RC.7 upgrade,
 an [operator-required stopped restart](#operator-required-stopped-restart): no
 RC.6 voter may apply an entry proposed by an RC.7 leader. It needs no
 [capability](../technical/architecture/subsystems/consensus/capabilities.md#order-markers-that-ride-a-stopped-upgrade).
-Historical entries never carry the
-field and replay unchanged. The field is execution metadata carried only in
+The journal is execution metadata carried only in
 the Raft entry: audit items keep the business order, and the audit entry
 records the definitive failure. Refused orders have no business effects;
 snapshots, backups and restore need no migration. Service protocol revision 40

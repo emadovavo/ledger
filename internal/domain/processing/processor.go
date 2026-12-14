@@ -60,11 +60,7 @@ type Context struct {
 	// transaction reference check is covered.
 	PreloadUnavailable bool
 
-	// NumscriptPlanningFailed is set when admission forwarded THIS order after
-	// its Numscript planning failed (from OrderTechnical). The
-	// CreateTransaction handler then re-runs that planning in place of
-	// execution, verifying its preparation journal.
-	NumscriptPlanningFailed bool
+	PreparationOutcome raftcmdpb.PreparationReadJournal_Outcome
 
 	// batchInitialNextTxID is the NextTransactionId each ledger carried before
 	// this batch mutated it, captured by processApply on the first *apply* order
@@ -579,7 +575,7 @@ func (p *RequestProcessor) ProcessOrder(order *raftcmdpb.Order, s Scope) (*commo
 func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Context) (*commonpb.LogPayload, domain.Describable) {
 	ctx.Scope = s
 	ctx.PreloadUnavailable = order.GetTechnical().GetPreloadUnavailable()
-	ctx.NumscriptPlanningFailed = order.GetTechnical().GetNumscriptPlanningFailed()
+	ctx.PreparationOutcome = raftcmdpb.PreparationReadJournal_READY
 	ctx.PreparationReads = nil
 	if journal := order.GetTechnical().GetPreparationReadJournal(); journal != nil && !ctx.auditReplay {
 		apply := order.GetLedgerScoped().GetApply()
@@ -591,10 +587,17 @@ func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Co
 		if (!scripted && apply.GetRevertTransaction() == nil) || ctx.PreloadUnavailable {
 			return nil, &domain.ErrInvalidExecutionPlan{Reason_: "preparation journal has an incompatible order"}
 		}
-		if ctx.NumscriptPlanningFailed {
-			ctx.PreparationReads = domain.ReplanPreparationReads(journal.GetReads())
-		} else {
+		ctx.PreparationOutcome = journal.GetOutcome()
+		switch ctx.PreparationOutcome {
+		case raftcmdpb.PreparationReadJournal_READY:
 			ctx.PreparationReads = domain.VerifyPreparationReads(journal.GetReads())
+		case raftcmdpb.PreparationReadJournal_REPLAN:
+			if !scripted {
+				return nil, &domain.ErrInvalidExecutionPlan{Reason_: "only scripted orders can request re-planning"}
+			}
+			ctx.PreparationReads = domain.ReplanPreparationReads(journal.GetReads())
+		default:
+			return nil, &domain.ErrInvalidExecutionPlan{Reason_: "unknown preparation journal outcome"}
 		}
 	}
 	// Reset per-apply fields — only processApply/processMirrorIngest set them.

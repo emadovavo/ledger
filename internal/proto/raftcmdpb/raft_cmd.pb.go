@@ -132,6 +132,54 @@ func (BackupJobStatus) EnumDescriptor() ([]byte, []int) {
 	return file_raft_cmd_proto_rawDescGZIP(), []int{1}
 }
 
+type PreparationReadJournal_Outcome int32
+
+const (
+	PreparationReadJournal_READY PreparationReadJournal_Outcome = 0
+	// Admission could only plan up to a failure. Apply repeats planning
+	// after the usual idempotency and transaction-reference checks.
+	PreparationReadJournal_REPLAN PreparationReadJournal_Outcome = 1
+)
+
+// Enum value maps for PreparationReadJournal_Outcome.
+var (
+	PreparationReadJournal_Outcome_name = map[int32]string{
+		0: "READY",
+		1: "REPLAN",
+	}
+	PreparationReadJournal_Outcome_value = map[string]int32{
+		"READY":  0,
+		"REPLAN": 1,
+	}
+)
+
+func (x PreparationReadJournal_Outcome) Enum() *PreparationReadJournal_Outcome {
+	p := new(PreparationReadJournal_Outcome)
+	*p = x
+	return p
+}
+
+func (x PreparationReadJournal_Outcome) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (PreparationReadJournal_Outcome) Descriptor() protoreflect.EnumDescriptor {
+	return file_raft_cmd_proto_enumTypes[2].Descriptor()
+}
+
+func (PreparationReadJournal_Outcome) Type() protoreflect.EnumType {
+	return &file_raft_cmd_proto_enumTypes[2]
+}
+
+func (x PreparationReadJournal_Outcome) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use PreparationReadJournal_Outcome.Descriptor instead.
+func (PreparationReadJournal_Outcome) EnumDescriptor() ([]byte, []int) {
+	return file_raft_cmd_proto_rawDescGZIP(), []int{2, 0}
+}
+
 // Order represents a request to be processed by the FSM.
 // The FSM is responsible for interpreting the request and applying the changes.
 //
@@ -272,21 +320,9 @@ type OrderTechnical struct {
 	// order when the reference exists. See EN-1406. Generic on purpose: any
 	// future "preload could not be built" cause reuses this flag.
 	PreloadUnavailable bool `protobuf:"varint,2,opt,name=preload_unavailable,json=preloadUnavailable,proto3" json:"preload_unavailable,omitempty"`
-	// numscript_planning_failed marks a CreateTransaction or ExecuteNumscript
-	// whose Numscript planning failed at admission and whose failure the FSM
-	// decides: an order the FSM can skip before it reaches the script (a
-	// reference with TRANSACTION_REFERENCE_CONFLICT skippable), or a Numscript
-	// library reference under an idempotency key. The order's coverage holds
-	// the keys planning read before it failed and preparation_read_journal
-	// binds those reads. The FSM runs its usual prologue, so a reference conflict
-	// still skips the order. Past the prologue it re-runs the same planning in
-	// place of execution: the same failure over the same inputs is the order's
-	// outcome, anything else is ERROR_REASON_STALE_INPUTS_RESOLUTION
-	// (retryable).
-	NumscriptPlanningFailed bool `protobuf:"varint,3,opt,name=numscript_planning_failed,json=numscriptPlanningFailed,proto3" json:"numscript_planning_failed,omitempty"`
 	// Exact logical reads in call order. Successful preparation can have zero
 	// reads. A failed preparation binds the reads that completed before failure.
-	PreparationReadJournal *PreparationReadJournal `protobuf:"bytes,4,opt,name=preparation_read_journal,json=preparationReadJournal,proto3" json:"preparation_read_journal,omitempty"`
+	PreparationReadJournal *PreparationReadJournal `protobuf:"bytes,3,opt,name=preparation_read_journal,json=preparationReadJournal,proto3" json:"preparation_read_journal,omitempty"`
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
 }
@@ -335,13 +371,6 @@ func (x *OrderTechnical) GetPreloadUnavailable() bool {
 	return false
 }
 
-func (x *OrderTechnical) GetNumscriptPlanningFailed() bool {
-	if x != nil {
-		return x.NumscriptPlanningFailed
-	}
-	return false
-}
-
 func (x *OrderTechnical) GetPreparationReadJournal() *PreparationReadJournal {
 	if x != nil {
 		return x.PreparationReadJournal
@@ -355,7 +384,8 @@ func (x *OrderTechnical) GetPreparationReadJournal() *PreparationReadJournal {
 type PreparationReadJournal struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Each entry contains two 16-byte fingerprints: typed key, then value.
-	Reads         [][]byte `protobuf:"bytes,1,rep,name=reads,proto3" json:"reads,omitempty"`
+	Reads         [][]byte                       `protobuf:"bytes,1,rep,name=reads,proto3" json:"reads,omitempty"`
+	Outcome       PreparationReadJournal_Outcome `protobuf:"varint,2,opt,name=outcome,proto3,enum=raft.PreparationReadJournal_Outcome" json:"outcome,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -395,6 +425,13 @@ func (x *PreparationReadJournal) GetReads() [][]byte {
 		return x.Reads
 	}
 	return nil
+}
+
+func (x *PreparationReadJournal) GetOutcome() PreparationReadJournal_Outcome {
+	if x != nil {
+		return x.Outcome
+	}
+	return PreparationReadJournal_READY
 }
 
 // LedgerScopedOrder is the wrapper for every Order variant that targets a
@@ -6498,14 +6535,18 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\rledger_scoped\x18\x01 \x01(\v2\x17.raft.LedgerScopedOrderH\x00R\fledgerScoped\x12>\n" +
 	"\rsystem_scoped\x18\x02 \x01(\v2\x17.raft.SystemScopedOrderH\x00R\fsystemScoped\x122\n" +
 	"\ttechnical\x18\x03 \x01(\v2\x14.raft.OrderTechnicalR\ttechnicalB\x06\n" +
-	"\x04type\"\xfa\x01\n" +
+	"\x04type\"\xbe\x01\n" +
 	"\x0eOrderTechnical\x12#\n" +
 	"\rcoverage_bits\x18\x01 \x01(\fR\fcoverageBits\x12/\n" +
-	"\x13preload_unavailable\x18\x02 \x01(\bR\x12preloadUnavailable\x12:\n" +
-	"\x19numscript_planning_failed\x18\x03 \x01(\bR\x17numscriptPlanningFailed\x12V\n" +
-	"\x18preparation_read_journal\x18\x04 \x01(\v2\x1c.raft.PreparationReadJournalR\x16preparationReadJournal\".\n" +
+	"\x13preload_unavailable\x18\x02 \x01(\bR\x12preloadUnavailable\x12V\n" +
+	"\x18preparation_read_journal\x18\x03 \x01(\v2\x1c.raft.PreparationReadJournalR\x16preparationReadJournal\"\x90\x01\n" +
 	"\x16PreparationReadJournal\x12\x14\n" +
-	"\x05reads\x18\x01 \x03(\fR\x05reads\"\xda\x06\n" +
+	"\x05reads\x18\x01 \x03(\fR\x05reads\x12>\n" +
+	"\aoutcome\x18\x02 \x01(\x0e2$.raft.PreparationReadJournal.OutcomeR\aoutcome\" \n" +
+	"\aOutcome\x12\t\n" +
+	"\x05READY\x10\x00\x12\n" +
+	"\n" +
+	"\x06REPLAN\x10\x01\"\xda\x06\n" +
 	"\x11LedgerScopedOrder\x12\x16\n" +
 	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12.\n" +
 	"\x05apply\x18\x02 \x01(\v2\x16.raft.LedgerApplyOrderH\x00R\x05apply\x12>\n" +
@@ -6993,296 +7034,298 @@ func file_raft_cmd_proto_rawDescGZIP() []byte {
 	return file_raft_cmd_proto_rawDescData
 }
 
-var file_raft_cmd_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_raft_cmd_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
 var file_raft_cmd_proto_msgTypes = make([]protoimpl.MessageInfo, 96)
 var file_raft_cmd_proto_goTypes = []any{
 	(BackupKind)(0),                              // 0: raft.BackupKind
 	(BackupJobStatus)(0),                         // 1: raft.BackupJobStatus
-	(*Order)(nil),                                // 2: raft.Order
-	(*OrderTechnical)(nil),                       // 3: raft.OrderTechnical
-	(*PreparationReadJournal)(nil),               // 4: raft.PreparationReadJournal
-	(*LedgerScopedOrder)(nil),                    // 5: raft.LedgerScopedOrder
-	(*SystemScopedOrder)(nil),                    // 6: raft.SystemScopedOrder
-	(*CreatePreparedQueryOrder)(nil),             // 7: raft.CreatePreparedQueryOrder
-	(*UpdatePreparedQueryOrder)(nil),             // 8: raft.UpdatePreparedQueryOrder
-	(*DeletePreparedQueryOrder)(nil),             // 9: raft.DeletePreparedQueryOrder
-	(*AddEventsSinkOrder)(nil),                   // 10: raft.AddEventsSinkOrder
-	(*RemoveEventsSinkOrder)(nil),                // 11: raft.RemoveEventsSinkOrder
-	(*RegisterSigningKeyOrder)(nil),              // 12: raft.RegisterSigningKeyOrder
-	(*RevokeSigningKeyOrder)(nil),                // 13: raft.RevokeSigningKeyOrder
-	(*SetSigningConfigOrder)(nil),                // 14: raft.SetSigningConfigOrder
-	(*SetMaintenanceModeOrder)(nil),              // 15: raft.SetMaintenanceModeOrder
-	(*SetClusterPolicyOrder)(nil),                // 16: raft.SetClusterPolicyOrder
-	(*SaveNumscriptOrder)(nil),                   // 17: raft.SaveNumscriptOrder
-	(*CreateQueryCheckpointOrder)(nil),           // 18: raft.CreateQueryCheckpointOrder
-	(*DeleteQueryCheckpointOrder)(nil),           // 19: raft.DeleteQueryCheckpointOrder
-	(*QueryCheckpointState)(nil),                 // 20: raft.QueryCheckpointState
-	(*SetQueryCheckpointScheduleOrder)(nil),      // 21: raft.SetQueryCheckpointScheduleOrder
-	(*DeleteQueryCheckpointScheduleOrder)(nil),   // 22: raft.DeleteQueryCheckpointScheduleOrder
-	(*CreateLedgerOrder)(nil),                    // 23: raft.CreateLedgerOrder
-	(*MirrorIngestOrder)(nil),                    // 24: raft.MirrorIngestOrder
-	(*MirrorLogEntry)(nil),                       // 25: raft.MirrorLogEntry
-	(*MirrorFillGap)(nil),                        // 26: raft.MirrorFillGap
-	(*MirrorCreatedTransaction)(nil),             // 27: raft.MirrorCreatedTransaction
-	(*MirrorSavedMetadata)(nil),                  // 28: raft.MirrorSavedMetadata
-	(*MirrorRevertedTransaction)(nil),            // 29: raft.MirrorRevertedTransaction
-	(*MirrorDeletedMetadata)(nil),                // 30: raft.MirrorDeletedMetadata
-	(*PromoteLedgerOrder)(nil),                   // 31: raft.PromoteLedgerOrder
-	(*DeleteLedgerOrder)(nil),                    // 32: raft.DeleteLedgerOrder
-	(*LedgerApplyOrder)(nil),                     // 33: raft.LedgerApplyOrder
-	(*CreateIndexOrder)(nil),                     // 34: raft.CreateIndexOrder
-	(*DropIndexOrder)(nil),                       // 35: raft.DropIndexOrder
-	(*AddAccountTypeOrder)(nil),                  // 36: raft.AddAccountTypeOrder
-	(*RemoveAccountTypeOrder)(nil),               // 37: raft.RemoveAccountTypeOrder
-	(*UpdateDefaultEnforcementModeOrder)(nil),    // 38: raft.UpdateDefaultEnforcementModeOrder
-	(*SetMetadataFieldTypeOrder)(nil),            // 39: raft.SetMetadataFieldTypeOrder
-	(*RemoveMetadataFieldTypeOrder)(nil),         // 40: raft.RemoveMetadataFieldTypeOrder
-	(*CreateTransactionOrder)(nil),               // 41: raft.CreateTransactionOrder
-	(*ExecuteNumscriptOrder)(nil),                // 42: raft.ExecuteNumscriptOrder
-	(*NumscriptReference)(nil),                   // 43: raft.NumscriptReference
-	(*SaveMetadataOrder)(nil),                    // 44: raft.SaveMetadataOrder
-	(*RevertTransactionOrder)(nil),               // 45: raft.RevertTransactionOrder
-	(*DeleteMetadataOrder)(nil),                  // 46: raft.DeleteMetadataOrder
-	(*SaveLedgerMetadataOrder)(nil),              // 47: raft.SaveLedgerMetadataOrder
-	(*DeleteLedgerMetadataOrder)(nil),            // 48: raft.DeleteLedgerMetadataOrder
-	(*ExecutionBatch)(nil),                       // 49: raft.ExecutionBatch
-	(*SetClusterPolicyProposal)(nil),             // 50: raft.SetClusterPolicyProposal
-	(*Proposal)(nil),                             // 51: raft.Proposal
-	(*TechnicalUpdate)(nil),                      // 52: raft.TechnicalUpdate
-	(*DrainMarker)(nil),                          // 53: raft.DrainMarker
-	(*DrainRelease)(nil),                         // 54: raft.DrainRelease
-	(*DrainState)(nil),                           // 55: raft.DrainState
-	(*BackupDestination)(nil),                    // 56: raft.BackupDestination
-	(*S3BackupTarget)(nil),                       // 57: raft.S3BackupTarget
-	(*AzureBackupTarget)(nil),                    // 58: raft.AzureBackupTarget
-	(*BackupJob)(nil),                            // 59: raft.BackupJob
-	(*BackupOrder)(nil),                          // 60: raft.BackupOrder
-	(*BackupOrderStart)(nil),                     // 61: raft.BackupOrderStart
-	(*BackupCredentials)(nil),                    // 62: raft.BackupCredentials
-	(*S3BackupCredentials)(nil),                  // 63: raft.S3BackupCredentials
-	(*AzureBackupCredentials)(nil),               // 64: raft.AzureBackupCredentials
-	(*BackupOrderComplete)(nil),                  // 65: raft.BackupOrderComplete
-	(*BackupPublicationIntent)(nil),              // 66: raft.BackupPublicationIntent
-	(*BackupPublishedCheckpoint)(nil),            // 67: raft.BackupPublishedCheckpoint
-	(*BackupOrderFail)(nil),                      // 68: raft.BackupOrderFail
-	(*IdempotencyEviction)(nil),                  // 69: raft.IdempotencyEviction
-	(*MirrorSyncUpdate)(nil),                     // 70: raft.MirrorSyncUpdate
-	(*EventsSinkUpdate)(nil),                     // 71: raft.EventsSinkUpdate
-	(*CreatedLogOrReference)(nil),                // 72: raft.CreatedLogOrReference
-	(*LedgerBoundaries)(nil),                     // 73: raft.LedgerBoundaries
-	(*VolumePair)(nil),                           // 74: raft.VolumePair
-	(*ExecutionPlan)(nil),                        // 75: raft.ExecutionPlan
-	(*AttributeCoverage)(nil),                    // 76: raft.AttributeCoverage
-	(*AttributeValue)(nil),                       // 77: raft.AttributeValue
-	(*ReloadIdempotencyKey)(nil),                 // 78: raft.ReloadIdempotencyKey
-	(*CacheGenerationMeta)(nil),                  // 79: raft.CacheGenerationMeta
-	(*CacheSnapshotMeta)(nil),                    // 80: raft.CacheSnapshotMeta
-	(*PeerAddress)(nil),                          // 81: raft.PeerAddress
-	(*RemovedMemberEntry)(nil),                   // 82: raft.RemovedMemberEntry
-	(*AttributeID)(nil),                          // 83: raft.AttributeID
-	nil,                                          // 84: raft.CreateLedgerOrder.AccountTypesEntry
-	nil,                                          // 85: raft.CreateLedgerOrder.MetadataEntry
-	nil,                                          // 86: raft.MirrorCreatedTransaction.MetadataEntry
-	nil,                                          // 87: raft.MirrorCreatedTransaction.AccountMetadataEntry
-	nil,                                          // 88: raft.MirrorSavedMetadata.MetadataEntry
-	nil,                                          // 89: raft.MirrorRevertedTransaction.MetadataEntry
-	nil,                                          // 90: raft.CreateTransactionOrder.MetadataEntry
-	nil,                                          // 91: raft.CreateTransactionOrder.AccountMetadataEntry
-	nil,                                          // 92: raft.ExecuteNumscriptOrder.MetadataEntry
-	nil,                                          // 93: raft.ExecuteNumscriptOrder.AccountMetadataEntry
-	nil,                                          // 94: raft.NumscriptReference.VarsEntry
-	nil,                                          // 95: raft.SaveMetadataOrder.MetadataEntry
-	nil,                                          // 96: raft.RevertTransactionOrder.MetadataEntry
-	nil,                                          // 97: raft.SaveLedgerMetadataOrder.MetadataEntry
-	(*commonpb.PreparedQuery)(nil),               // 98: common.PreparedQuery
-	(*commonpb.QueryFilter)(nil),                 // 99: common.QueryFilter
-	(commonpb.QueryTarget)(0),                    // 100: common.QueryTarget
-	(*commonpb.SinkConfig)(nil),                  // 101: common.SinkConfig
-	(signaturepb.Algorithm)(0),                   // 102: signature.Algorithm
-	(*commonpb.ClusterPolicy)(nil),               // 103: common.ClusterPolicy
-	(*commonpb.Timestamp)(nil),                   // 104: common.Timestamp
-	(*commonpb.SetMetadataFieldTypeCommand)(nil), // 105: common.SetMetadataFieldTypeCommand
-	(commonpb.LedgerMode)(0),                     // 106: common.LedgerMode
-	(*commonpb.MirrorSourceConfig)(nil),          // 107: common.MirrorSourceConfig
-	(commonpb.ChartEnforcementMode)(0),           // 108: common.ChartEnforcementMode
-	(*commonpb.Posting)(nil),                     // 109: common.Posting
-	(*commonpb.Target)(nil),                      // 110: common.Target
-	(commonpb.ErrorReason)(0),                    // 111: common.ErrorReason
-	(*commonpb.IndexID)(nil),                     // 112: common.IndexID
-	(*commonpb.AccountType)(nil),                 // 113: common.AccountType
-	(commonpb.TargetType)(0),                     // 114: common.TargetType
-	(commonpb.MetadataType)(0),                   // 115: common.MetadataType
-	(*commonpb.Script)(nil),                      // 116: common.Script
-	(*commonpb.CallerSnapshot)(nil),              // 117: common.CallerSnapshot
-	(*commonpb.Idempotency)(nil),                 // 118: common.Idempotency
-	(*signaturepb.SignedApplyBatch)(nil),         // 119: signature.SignedApplyBatch
-	(*commonpb.CapabilityActivation)(nil),        // 120: common.CapabilityActivation
-	(*commonpb.ClusterConfig)(nil),               // 121: common.ClusterConfig
-	(*commonpb.MirrorSyncError)(nil),             // 122: common.MirrorSyncError
-	(*commonpb.SinkError)(nil),                   // 123: common.SinkError
-	(*commonpb.Log)(nil),                         // 124: common.Log
-	(*commonpb.Uint256)(nil),                     // 125: common.Uint256
-	(*commonpb.IdempotencyKeyValue)(nil),         // 126: common.IdempotencyKeyValue
-	(*commonpb.MetadataValue)(nil),               // 127: common.MetadataValue
-	(*commonpb.MetadataMap)(nil),                 // 128: common.MetadataMap
+	(PreparationReadJournal_Outcome)(0),          // 2: raft.PreparationReadJournal.Outcome
+	(*Order)(nil),                                // 3: raft.Order
+	(*OrderTechnical)(nil),                       // 4: raft.OrderTechnical
+	(*PreparationReadJournal)(nil),               // 5: raft.PreparationReadJournal
+	(*LedgerScopedOrder)(nil),                    // 6: raft.LedgerScopedOrder
+	(*SystemScopedOrder)(nil),                    // 7: raft.SystemScopedOrder
+	(*CreatePreparedQueryOrder)(nil),             // 8: raft.CreatePreparedQueryOrder
+	(*UpdatePreparedQueryOrder)(nil),             // 9: raft.UpdatePreparedQueryOrder
+	(*DeletePreparedQueryOrder)(nil),             // 10: raft.DeletePreparedQueryOrder
+	(*AddEventsSinkOrder)(nil),                   // 11: raft.AddEventsSinkOrder
+	(*RemoveEventsSinkOrder)(nil),                // 12: raft.RemoveEventsSinkOrder
+	(*RegisterSigningKeyOrder)(nil),              // 13: raft.RegisterSigningKeyOrder
+	(*RevokeSigningKeyOrder)(nil),                // 14: raft.RevokeSigningKeyOrder
+	(*SetSigningConfigOrder)(nil),                // 15: raft.SetSigningConfigOrder
+	(*SetMaintenanceModeOrder)(nil),              // 16: raft.SetMaintenanceModeOrder
+	(*SetClusterPolicyOrder)(nil),                // 17: raft.SetClusterPolicyOrder
+	(*SaveNumscriptOrder)(nil),                   // 18: raft.SaveNumscriptOrder
+	(*CreateQueryCheckpointOrder)(nil),           // 19: raft.CreateQueryCheckpointOrder
+	(*DeleteQueryCheckpointOrder)(nil),           // 20: raft.DeleteQueryCheckpointOrder
+	(*QueryCheckpointState)(nil),                 // 21: raft.QueryCheckpointState
+	(*SetQueryCheckpointScheduleOrder)(nil),      // 22: raft.SetQueryCheckpointScheduleOrder
+	(*DeleteQueryCheckpointScheduleOrder)(nil),   // 23: raft.DeleteQueryCheckpointScheduleOrder
+	(*CreateLedgerOrder)(nil),                    // 24: raft.CreateLedgerOrder
+	(*MirrorIngestOrder)(nil),                    // 25: raft.MirrorIngestOrder
+	(*MirrorLogEntry)(nil),                       // 26: raft.MirrorLogEntry
+	(*MirrorFillGap)(nil),                        // 27: raft.MirrorFillGap
+	(*MirrorCreatedTransaction)(nil),             // 28: raft.MirrorCreatedTransaction
+	(*MirrorSavedMetadata)(nil),                  // 29: raft.MirrorSavedMetadata
+	(*MirrorRevertedTransaction)(nil),            // 30: raft.MirrorRevertedTransaction
+	(*MirrorDeletedMetadata)(nil),                // 31: raft.MirrorDeletedMetadata
+	(*PromoteLedgerOrder)(nil),                   // 32: raft.PromoteLedgerOrder
+	(*DeleteLedgerOrder)(nil),                    // 33: raft.DeleteLedgerOrder
+	(*LedgerApplyOrder)(nil),                     // 34: raft.LedgerApplyOrder
+	(*CreateIndexOrder)(nil),                     // 35: raft.CreateIndexOrder
+	(*DropIndexOrder)(nil),                       // 36: raft.DropIndexOrder
+	(*AddAccountTypeOrder)(nil),                  // 37: raft.AddAccountTypeOrder
+	(*RemoveAccountTypeOrder)(nil),               // 38: raft.RemoveAccountTypeOrder
+	(*UpdateDefaultEnforcementModeOrder)(nil),    // 39: raft.UpdateDefaultEnforcementModeOrder
+	(*SetMetadataFieldTypeOrder)(nil),            // 40: raft.SetMetadataFieldTypeOrder
+	(*RemoveMetadataFieldTypeOrder)(nil),         // 41: raft.RemoveMetadataFieldTypeOrder
+	(*CreateTransactionOrder)(nil),               // 42: raft.CreateTransactionOrder
+	(*ExecuteNumscriptOrder)(nil),                // 43: raft.ExecuteNumscriptOrder
+	(*NumscriptReference)(nil),                   // 44: raft.NumscriptReference
+	(*SaveMetadataOrder)(nil),                    // 45: raft.SaveMetadataOrder
+	(*RevertTransactionOrder)(nil),               // 46: raft.RevertTransactionOrder
+	(*DeleteMetadataOrder)(nil),                  // 47: raft.DeleteMetadataOrder
+	(*SaveLedgerMetadataOrder)(nil),              // 48: raft.SaveLedgerMetadataOrder
+	(*DeleteLedgerMetadataOrder)(nil),            // 49: raft.DeleteLedgerMetadataOrder
+	(*ExecutionBatch)(nil),                       // 50: raft.ExecutionBatch
+	(*SetClusterPolicyProposal)(nil),             // 51: raft.SetClusterPolicyProposal
+	(*Proposal)(nil),                             // 52: raft.Proposal
+	(*TechnicalUpdate)(nil),                      // 53: raft.TechnicalUpdate
+	(*DrainMarker)(nil),                          // 54: raft.DrainMarker
+	(*DrainRelease)(nil),                         // 55: raft.DrainRelease
+	(*DrainState)(nil),                           // 56: raft.DrainState
+	(*BackupDestination)(nil),                    // 57: raft.BackupDestination
+	(*S3BackupTarget)(nil),                       // 58: raft.S3BackupTarget
+	(*AzureBackupTarget)(nil),                    // 59: raft.AzureBackupTarget
+	(*BackupJob)(nil),                            // 60: raft.BackupJob
+	(*BackupOrder)(nil),                          // 61: raft.BackupOrder
+	(*BackupOrderStart)(nil),                     // 62: raft.BackupOrderStart
+	(*BackupCredentials)(nil),                    // 63: raft.BackupCredentials
+	(*S3BackupCredentials)(nil),                  // 64: raft.S3BackupCredentials
+	(*AzureBackupCredentials)(nil),               // 65: raft.AzureBackupCredentials
+	(*BackupOrderComplete)(nil),                  // 66: raft.BackupOrderComplete
+	(*BackupPublicationIntent)(nil),              // 67: raft.BackupPublicationIntent
+	(*BackupPublishedCheckpoint)(nil),            // 68: raft.BackupPublishedCheckpoint
+	(*BackupOrderFail)(nil),                      // 69: raft.BackupOrderFail
+	(*IdempotencyEviction)(nil),                  // 70: raft.IdempotencyEviction
+	(*MirrorSyncUpdate)(nil),                     // 71: raft.MirrorSyncUpdate
+	(*EventsSinkUpdate)(nil),                     // 72: raft.EventsSinkUpdate
+	(*CreatedLogOrReference)(nil),                // 73: raft.CreatedLogOrReference
+	(*LedgerBoundaries)(nil),                     // 74: raft.LedgerBoundaries
+	(*VolumePair)(nil),                           // 75: raft.VolumePair
+	(*ExecutionPlan)(nil),                        // 76: raft.ExecutionPlan
+	(*AttributeCoverage)(nil),                    // 77: raft.AttributeCoverage
+	(*AttributeValue)(nil),                       // 78: raft.AttributeValue
+	(*ReloadIdempotencyKey)(nil),                 // 79: raft.ReloadIdempotencyKey
+	(*CacheGenerationMeta)(nil),                  // 80: raft.CacheGenerationMeta
+	(*CacheSnapshotMeta)(nil),                    // 81: raft.CacheSnapshotMeta
+	(*PeerAddress)(nil),                          // 82: raft.PeerAddress
+	(*RemovedMemberEntry)(nil),                   // 83: raft.RemovedMemberEntry
+	(*AttributeID)(nil),                          // 84: raft.AttributeID
+	nil,                                          // 85: raft.CreateLedgerOrder.AccountTypesEntry
+	nil,                                          // 86: raft.CreateLedgerOrder.MetadataEntry
+	nil,                                          // 87: raft.MirrorCreatedTransaction.MetadataEntry
+	nil,                                          // 88: raft.MirrorCreatedTransaction.AccountMetadataEntry
+	nil,                                          // 89: raft.MirrorSavedMetadata.MetadataEntry
+	nil,                                          // 90: raft.MirrorRevertedTransaction.MetadataEntry
+	nil,                                          // 91: raft.CreateTransactionOrder.MetadataEntry
+	nil,                                          // 92: raft.CreateTransactionOrder.AccountMetadataEntry
+	nil,                                          // 93: raft.ExecuteNumscriptOrder.MetadataEntry
+	nil,                                          // 94: raft.ExecuteNumscriptOrder.AccountMetadataEntry
+	nil,                                          // 95: raft.NumscriptReference.VarsEntry
+	nil,                                          // 96: raft.SaveMetadataOrder.MetadataEntry
+	nil,                                          // 97: raft.RevertTransactionOrder.MetadataEntry
+	nil,                                          // 98: raft.SaveLedgerMetadataOrder.MetadataEntry
+	(*commonpb.PreparedQuery)(nil),               // 99: common.PreparedQuery
+	(*commonpb.QueryFilter)(nil),                 // 100: common.QueryFilter
+	(commonpb.QueryTarget)(0),                    // 101: common.QueryTarget
+	(*commonpb.SinkConfig)(nil),                  // 102: common.SinkConfig
+	(signaturepb.Algorithm)(0),                   // 103: signature.Algorithm
+	(*commonpb.ClusterPolicy)(nil),               // 104: common.ClusterPolicy
+	(*commonpb.Timestamp)(nil),                   // 105: common.Timestamp
+	(*commonpb.SetMetadataFieldTypeCommand)(nil), // 106: common.SetMetadataFieldTypeCommand
+	(commonpb.LedgerMode)(0),                     // 107: common.LedgerMode
+	(*commonpb.MirrorSourceConfig)(nil),          // 108: common.MirrorSourceConfig
+	(commonpb.ChartEnforcementMode)(0),           // 109: common.ChartEnforcementMode
+	(*commonpb.Posting)(nil),                     // 110: common.Posting
+	(*commonpb.Target)(nil),                      // 111: common.Target
+	(commonpb.ErrorReason)(0),                    // 112: common.ErrorReason
+	(*commonpb.IndexID)(nil),                     // 113: common.IndexID
+	(*commonpb.AccountType)(nil),                 // 114: common.AccountType
+	(commonpb.TargetType)(0),                     // 115: common.TargetType
+	(commonpb.MetadataType)(0),                   // 116: common.MetadataType
+	(*commonpb.Script)(nil),                      // 117: common.Script
+	(*commonpb.CallerSnapshot)(nil),              // 118: common.CallerSnapshot
+	(*commonpb.Idempotency)(nil),                 // 119: common.Idempotency
+	(*signaturepb.SignedApplyBatch)(nil),         // 120: signature.SignedApplyBatch
+	(*commonpb.CapabilityActivation)(nil),        // 121: common.CapabilityActivation
+	(*commonpb.ClusterConfig)(nil),               // 122: common.ClusterConfig
+	(*commonpb.MirrorSyncError)(nil),             // 123: common.MirrorSyncError
+	(*commonpb.SinkError)(nil),                   // 124: common.SinkError
+	(*commonpb.Log)(nil),                         // 125: common.Log
+	(*commonpb.Uint256)(nil),                     // 126: common.Uint256
+	(*commonpb.IdempotencyKeyValue)(nil),         // 127: common.IdempotencyKeyValue
+	(*commonpb.MetadataValue)(nil),               // 128: common.MetadataValue
+	(*commonpb.MetadataMap)(nil),                 // 129: common.MetadataMap
 }
 var file_raft_cmd_proto_depIdxs = []int32{
-	5,   // 0: raft.Order.ledger_scoped:type_name -> raft.LedgerScopedOrder
-	6,   // 1: raft.Order.system_scoped:type_name -> raft.SystemScopedOrder
-	3,   // 2: raft.Order.technical:type_name -> raft.OrderTechnical
-	4,   // 3: raft.OrderTechnical.preparation_read_journal:type_name -> raft.PreparationReadJournal
-	33,  // 4: raft.LedgerScopedOrder.apply:type_name -> raft.LedgerApplyOrder
-	23,  // 5: raft.LedgerScopedOrder.create_ledger:type_name -> raft.CreateLedgerOrder
-	32,  // 6: raft.LedgerScopedOrder.delete_ledger:type_name -> raft.DeleteLedgerOrder
-	24,  // 7: raft.LedgerScopedOrder.mirror_ingest:type_name -> raft.MirrorIngestOrder
-	31,  // 8: raft.LedgerScopedOrder.promote_ledger:type_name -> raft.PromoteLedgerOrder
-	47,  // 9: raft.LedgerScopedOrder.save_ledger_metadata:type_name -> raft.SaveLedgerMetadataOrder
-	48,  // 10: raft.LedgerScopedOrder.delete_ledger_metadata:type_name -> raft.DeleteLedgerMetadataOrder
-	17,  // 11: raft.LedgerScopedOrder.save_numscript:type_name -> raft.SaveNumscriptOrder
-	7,   // 12: raft.LedgerScopedOrder.create_prepared_query:type_name -> raft.CreatePreparedQueryOrder
-	8,   // 13: raft.LedgerScopedOrder.update_prepared_query:type_name -> raft.UpdatePreparedQueryOrder
-	9,   // 14: raft.LedgerScopedOrder.delete_prepared_query:type_name -> raft.DeletePreparedQueryOrder
-	12,  // 15: raft.SystemScopedOrder.register_signing_key:type_name -> raft.RegisterSigningKeyOrder
-	13,  // 16: raft.SystemScopedOrder.revoke_signing_key:type_name -> raft.RevokeSigningKeyOrder
-	14,  // 17: raft.SystemScopedOrder.set_signing_config:type_name -> raft.SetSigningConfigOrder
-	10,  // 18: raft.SystemScopedOrder.add_events_sink:type_name -> raft.AddEventsSinkOrder
-	11,  // 19: raft.SystemScopedOrder.remove_events_sink:type_name -> raft.RemoveEventsSinkOrder
-	15,  // 20: raft.SystemScopedOrder.set_maintenance_mode:type_name -> raft.SetMaintenanceModeOrder
-	18,  // 21: raft.SystemScopedOrder.create_query_checkpoint:type_name -> raft.CreateQueryCheckpointOrder
-	19,  // 22: raft.SystemScopedOrder.delete_query_checkpoint:type_name -> raft.DeleteQueryCheckpointOrder
-	21,  // 23: raft.SystemScopedOrder.set_query_checkpoint_schedule:type_name -> raft.SetQueryCheckpointScheduleOrder
-	22,  // 24: raft.SystemScopedOrder.delete_query_checkpoint_schedule:type_name -> raft.DeleteQueryCheckpointScheduleOrder
-	16,  // 25: raft.SystemScopedOrder.set_cluster_policy:type_name -> raft.SetClusterPolicyOrder
-	98,  // 26: raft.CreatePreparedQueryOrder.query:type_name -> common.PreparedQuery
-	99,  // 27: raft.UpdatePreparedQueryOrder.filter:type_name -> common.QueryFilter
-	100, // 28: raft.UpdatePreparedQueryOrder.target:type_name -> common.QueryTarget
-	101, // 29: raft.AddEventsSinkOrder.config:type_name -> common.SinkConfig
-	102, // 30: raft.RegisterSigningKeyOrder.algorithm:type_name -> signature.Algorithm
-	103, // 31: raft.SetClusterPolicyOrder.policy:type_name -> common.ClusterPolicy
-	104, // 32: raft.QueryCheckpointState.created_at:type_name -> common.Timestamp
-	105, // 33: raft.CreateLedgerOrder.initial_schema:type_name -> common.SetMetadataFieldTypeCommand
-	106, // 34: raft.CreateLedgerOrder.mode:type_name -> common.LedgerMode
-	107, // 35: raft.CreateLedgerOrder.mirror_source:type_name -> common.MirrorSourceConfig
-	84,  // 36: raft.CreateLedgerOrder.account_types:type_name -> raft.CreateLedgerOrder.AccountTypesEntry
-	108, // 37: raft.CreateLedgerOrder.default_enforcement_mode:type_name -> common.ChartEnforcementMode
-	85,  // 38: raft.CreateLedgerOrder.metadata:type_name -> raft.CreateLedgerOrder.MetadataEntry
-	25,  // 39: raft.MirrorIngestOrder.entry:type_name -> raft.MirrorLogEntry
-	104, // 40: raft.MirrorLogEntry.date:type_name -> common.Timestamp
-	27,  // 41: raft.MirrorLogEntry.created_transaction:type_name -> raft.MirrorCreatedTransaction
-	28,  // 42: raft.MirrorLogEntry.saved_metadata:type_name -> raft.MirrorSavedMetadata
-	29,  // 43: raft.MirrorLogEntry.reverted_transaction:type_name -> raft.MirrorRevertedTransaction
-	30,  // 44: raft.MirrorLogEntry.deleted_metadata:type_name -> raft.MirrorDeletedMetadata
-	26,  // 45: raft.MirrorLogEntry.fill_gap:type_name -> raft.MirrorFillGap
-	109, // 46: raft.MirrorCreatedTransaction.postings:type_name -> common.Posting
-	86,  // 47: raft.MirrorCreatedTransaction.metadata:type_name -> raft.MirrorCreatedTransaction.MetadataEntry
-	104, // 48: raft.MirrorCreatedTransaction.timestamp:type_name -> common.Timestamp
-	87,  // 49: raft.MirrorCreatedTransaction.account_metadata:type_name -> raft.MirrorCreatedTransaction.AccountMetadataEntry
-	110, // 50: raft.MirrorSavedMetadata.target:type_name -> common.Target
-	88,  // 51: raft.MirrorSavedMetadata.metadata:type_name -> raft.MirrorSavedMetadata.MetadataEntry
-	109, // 52: raft.MirrorRevertedTransaction.reverse_postings:type_name -> common.Posting
-	89,  // 53: raft.MirrorRevertedTransaction.metadata:type_name -> raft.MirrorRevertedTransaction.MetadataEntry
-	104, // 54: raft.MirrorRevertedTransaction.timestamp:type_name -> common.Timestamp
-	110, // 55: raft.MirrorDeletedMetadata.target:type_name -> common.Target
-	41,  // 56: raft.LedgerApplyOrder.create_transaction:type_name -> raft.CreateTransactionOrder
-	44,  // 57: raft.LedgerApplyOrder.add_metadata:type_name -> raft.SaveMetadataOrder
-	45,  // 58: raft.LedgerApplyOrder.revert_transaction:type_name -> raft.RevertTransactionOrder
-	46,  // 59: raft.LedgerApplyOrder.delete_metadata:type_name -> raft.DeleteMetadataOrder
-	39,  // 60: raft.LedgerApplyOrder.set_metadata_field_type:type_name -> raft.SetMetadataFieldTypeOrder
-	40,  // 61: raft.LedgerApplyOrder.remove_metadata_field_type:type_name -> raft.RemoveMetadataFieldTypeOrder
-	34,  // 62: raft.LedgerApplyOrder.create_index:type_name -> raft.CreateIndexOrder
-	35,  // 63: raft.LedgerApplyOrder.drop_index:type_name -> raft.DropIndexOrder
-	36,  // 64: raft.LedgerApplyOrder.add_account_type:type_name -> raft.AddAccountTypeOrder
-	37,  // 65: raft.LedgerApplyOrder.remove_account_type:type_name -> raft.RemoveAccountTypeOrder
-	38,  // 66: raft.LedgerApplyOrder.update_default_enforcement_mode:type_name -> raft.UpdateDefaultEnforcementModeOrder
-	42,  // 67: raft.LedgerApplyOrder.execute_numscript:type_name -> raft.ExecuteNumscriptOrder
-	111, // 68: raft.LedgerApplyOrder.skippable_reasons:type_name -> common.ErrorReason
-	112, // 69: raft.CreateIndexOrder.id:type_name -> common.IndexID
-	112, // 70: raft.DropIndexOrder.id:type_name -> common.IndexID
-	113, // 71: raft.AddAccountTypeOrder.account_type:type_name -> common.AccountType
-	108, // 72: raft.UpdateDefaultEnforcementModeOrder.enforcement_mode:type_name -> common.ChartEnforcementMode
-	114, // 73: raft.SetMetadataFieldTypeOrder.target_type:type_name -> common.TargetType
-	115, // 74: raft.SetMetadataFieldTypeOrder.type:type_name -> common.MetadataType
-	114, // 75: raft.RemoveMetadataFieldTypeOrder.target_type:type_name -> common.TargetType
-	109, // 76: raft.CreateTransactionOrder.postings:type_name -> common.Posting
-	116, // 77: raft.CreateTransactionOrder.script:type_name -> common.Script
-	104, // 78: raft.CreateTransactionOrder.timestamp:type_name -> common.Timestamp
-	90,  // 79: raft.CreateTransactionOrder.metadata:type_name -> raft.CreateTransactionOrder.MetadataEntry
-	91,  // 80: raft.CreateTransactionOrder.account_metadata:type_name -> raft.CreateTransactionOrder.AccountMetadataEntry
-	43,  // 81: raft.CreateTransactionOrder.numscript_reference:type_name -> raft.NumscriptReference
-	116, // 82: raft.ExecuteNumscriptOrder.script:type_name -> common.Script
-	43,  // 83: raft.ExecuteNumscriptOrder.numscript_reference:type_name -> raft.NumscriptReference
-	104, // 84: raft.ExecuteNumscriptOrder.timestamp:type_name -> common.Timestamp
-	92,  // 85: raft.ExecuteNumscriptOrder.metadata:type_name -> raft.ExecuteNumscriptOrder.MetadataEntry
-	93,  // 86: raft.ExecuteNumscriptOrder.account_metadata:type_name -> raft.ExecuteNumscriptOrder.AccountMetadataEntry
-	94,  // 87: raft.NumscriptReference.vars:type_name -> raft.NumscriptReference.VarsEntry
-	110, // 88: raft.SaveMetadataOrder.target:type_name -> common.Target
-	95,  // 89: raft.SaveMetadataOrder.metadata:type_name -> raft.SaveMetadataOrder.MetadataEntry
-	96,  // 90: raft.RevertTransactionOrder.metadata:type_name -> raft.RevertTransactionOrder.MetadataEntry
-	110, // 91: raft.DeleteMetadataOrder.target:type_name -> common.Target
-	97,  // 92: raft.SaveLedgerMetadataOrder.metadata:type_name -> raft.SaveLedgerMetadataOrder.MetadataEntry
-	2,   // 93: raft.ExecutionBatch.orders:type_name -> raft.Order
-	52,  // 94: raft.ExecutionBatch.technical_updates:type_name -> raft.TechnicalUpdate
-	103, // 95: raft.SetClusterPolicyProposal.policy:type_name -> common.ClusterPolicy
-	2,   // 96: raft.Proposal.orders:type_name -> raft.Order
-	104, // 97: raft.Proposal.date:type_name -> common.Timestamp
-	75,  // 98: raft.Proposal.execution_plan:type_name -> raft.ExecutionPlan
-	117, // 99: raft.Proposal.caller_snapshot:type_name -> common.CallerSnapshot
-	118, // 100: raft.Proposal.idempotency:type_name -> common.Idempotency
-	119, // 101: raft.Proposal.signature:type_name -> signature.SignedApplyBatch
-	52,  // 102: raft.Proposal.technical_updates:type_name -> raft.TechnicalUpdate
-	49,  // 103: raft.Proposal.batch:type_name -> raft.ExecutionBatch
-	50,  // 104: raft.Proposal.set_cluster_policy:type_name -> raft.SetClusterPolicyProposal
-	120, // 105: raft.Proposal.capability_activation:type_name -> common.CapabilityActivation
-	70,  // 106: raft.TechnicalUpdate.mirror_sync:type_name -> raft.MirrorSyncUpdate
-	71,  // 107: raft.TechnicalUpdate.events_sink:type_name -> raft.EventsSinkUpdate
-	69,  // 108: raft.TechnicalUpdate.idempotency_eviction:type_name -> raft.IdempotencyEviction
-	121, // 109: raft.TechnicalUpdate.cluster_config:type_name -> common.ClusterConfig
-	60,  // 110: raft.TechnicalUpdate.backup_order:type_name -> raft.BackupOrder
-	53,  // 111: raft.TechnicalUpdate.drain_marker:type_name -> raft.DrainMarker
-	54,  // 112: raft.TechnicalUpdate.drain_release:type_name -> raft.DrainRelease
-	57,  // 113: raft.BackupDestination.s3:type_name -> raft.S3BackupTarget
-	58,  // 114: raft.BackupDestination.azure:type_name -> raft.AzureBackupTarget
-	0,   // 115: raft.BackupJob.kind:type_name -> raft.BackupKind
-	1,   // 116: raft.BackupJob.status:type_name -> raft.BackupJobStatus
-	56,  // 117: raft.BackupJob.destination:type_name -> raft.BackupDestination
-	66,  // 118: raft.BackupJob.publication_intent:type_name -> raft.BackupPublicationIntent
-	62,  // 119: raft.BackupJob.credentials:type_name -> raft.BackupCredentials
-	61,  // 120: raft.BackupOrder.start:type_name -> raft.BackupOrderStart
-	65,  // 121: raft.BackupOrder.complete:type_name -> raft.BackupOrderComplete
-	68,  // 122: raft.BackupOrder.fail:type_name -> raft.BackupOrderFail
-	66,  // 123: raft.BackupOrder.publish_intent:type_name -> raft.BackupPublicationIntent
-	56,  // 124: raft.BackupOrderStart.destination:type_name -> raft.BackupDestination
-	62,  // 125: raft.BackupOrderStart.credentials:type_name -> raft.BackupCredentials
-	63,  // 126: raft.BackupCredentials.s3:type_name -> raft.S3BackupCredentials
-	64,  // 127: raft.BackupCredentials.azure:type_name -> raft.AzureBackupCredentials
-	122, // 128: raft.MirrorSyncUpdate.error:type_name -> common.MirrorSyncError
-	123, // 129: raft.EventsSinkUpdate.error:type_name -> common.SinkError
-	124, // 130: raft.CreatedLogOrReference.created_log:type_name -> common.Log
-	125, // 131: raft.VolumePair.input:type_name -> common.Uint256
-	125, // 132: raft.VolumePair.output:type_name -> common.Uint256
-	76,  // 133: raft.ExecutionPlan.attributes:type_name -> raft.AttributeCoverage
-	78,  // 134: raft.ExecutionPlan.idempotency_keys:type_name -> raft.ReloadIdempotencyKey
-	83,  // 135: raft.AttributeCoverage.id:type_name -> raft.AttributeID
-	77,  // 136: raft.AttributeCoverage.value:type_name -> raft.AttributeValue
-	126, // 137: raft.ReloadIdempotencyKey.value:type_name -> common.IdempotencyKeyValue
-	113, // 138: raft.CreateLedgerOrder.AccountTypesEntry.value:type_name -> common.AccountType
-	127, // 139: raft.CreateLedgerOrder.MetadataEntry.value:type_name -> common.MetadataValue
-	127, // 140: raft.MirrorCreatedTransaction.MetadataEntry.value:type_name -> common.MetadataValue
-	128, // 141: raft.MirrorCreatedTransaction.AccountMetadataEntry.value:type_name -> common.MetadataMap
-	127, // 142: raft.MirrorSavedMetadata.MetadataEntry.value:type_name -> common.MetadataValue
-	127, // 143: raft.MirrorRevertedTransaction.MetadataEntry.value:type_name -> common.MetadataValue
-	127, // 144: raft.CreateTransactionOrder.MetadataEntry.value:type_name -> common.MetadataValue
-	128, // 145: raft.CreateTransactionOrder.AccountMetadataEntry.value:type_name -> common.MetadataMap
-	127, // 146: raft.ExecuteNumscriptOrder.MetadataEntry.value:type_name -> common.MetadataValue
-	128, // 147: raft.ExecuteNumscriptOrder.AccountMetadataEntry.value:type_name -> common.MetadataMap
-	127, // 148: raft.SaveMetadataOrder.MetadataEntry.value:type_name -> common.MetadataValue
-	127, // 149: raft.RevertTransactionOrder.MetadataEntry.value:type_name -> common.MetadataValue
-	127, // 150: raft.SaveLedgerMetadataOrder.MetadataEntry.value:type_name -> common.MetadataValue
-	151, // [151:151] is the sub-list for method output_type
-	151, // [151:151] is the sub-list for method input_type
-	151, // [151:151] is the sub-list for extension type_name
-	151, // [151:151] is the sub-list for extension extendee
-	0,   // [0:151] is the sub-list for field type_name
+	6,   // 0: raft.Order.ledger_scoped:type_name -> raft.LedgerScopedOrder
+	7,   // 1: raft.Order.system_scoped:type_name -> raft.SystemScopedOrder
+	4,   // 2: raft.Order.technical:type_name -> raft.OrderTechnical
+	5,   // 3: raft.OrderTechnical.preparation_read_journal:type_name -> raft.PreparationReadJournal
+	2,   // 4: raft.PreparationReadJournal.outcome:type_name -> raft.PreparationReadJournal.Outcome
+	34,  // 5: raft.LedgerScopedOrder.apply:type_name -> raft.LedgerApplyOrder
+	24,  // 6: raft.LedgerScopedOrder.create_ledger:type_name -> raft.CreateLedgerOrder
+	33,  // 7: raft.LedgerScopedOrder.delete_ledger:type_name -> raft.DeleteLedgerOrder
+	25,  // 8: raft.LedgerScopedOrder.mirror_ingest:type_name -> raft.MirrorIngestOrder
+	32,  // 9: raft.LedgerScopedOrder.promote_ledger:type_name -> raft.PromoteLedgerOrder
+	48,  // 10: raft.LedgerScopedOrder.save_ledger_metadata:type_name -> raft.SaveLedgerMetadataOrder
+	49,  // 11: raft.LedgerScopedOrder.delete_ledger_metadata:type_name -> raft.DeleteLedgerMetadataOrder
+	18,  // 12: raft.LedgerScopedOrder.save_numscript:type_name -> raft.SaveNumscriptOrder
+	8,   // 13: raft.LedgerScopedOrder.create_prepared_query:type_name -> raft.CreatePreparedQueryOrder
+	9,   // 14: raft.LedgerScopedOrder.update_prepared_query:type_name -> raft.UpdatePreparedQueryOrder
+	10,  // 15: raft.LedgerScopedOrder.delete_prepared_query:type_name -> raft.DeletePreparedQueryOrder
+	13,  // 16: raft.SystemScopedOrder.register_signing_key:type_name -> raft.RegisterSigningKeyOrder
+	14,  // 17: raft.SystemScopedOrder.revoke_signing_key:type_name -> raft.RevokeSigningKeyOrder
+	15,  // 18: raft.SystemScopedOrder.set_signing_config:type_name -> raft.SetSigningConfigOrder
+	11,  // 19: raft.SystemScopedOrder.add_events_sink:type_name -> raft.AddEventsSinkOrder
+	12,  // 20: raft.SystemScopedOrder.remove_events_sink:type_name -> raft.RemoveEventsSinkOrder
+	16,  // 21: raft.SystemScopedOrder.set_maintenance_mode:type_name -> raft.SetMaintenanceModeOrder
+	19,  // 22: raft.SystemScopedOrder.create_query_checkpoint:type_name -> raft.CreateQueryCheckpointOrder
+	20,  // 23: raft.SystemScopedOrder.delete_query_checkpoint:type_name -> raft.DeleteQueryCheckpointOrder
+	22,  // 24: raft.SystemScopedOrder.set_query_checkpoint_schedule:type_name -> raft.SetQueryCheckpointScheduleOrder
+	23,  // 25: raft.SystemScopedOrder.delete_query_checkpoint_schedule:type_name -> raft.DeleteQueryCheckpointScheduleOrder
+	17,  // 26: raft.SystemScopedOrder.set_cluster_policy:type_name -> raft.SetClusterPolicyOrder
+	99,  // 27: raft.CreatePreparedQueryOrder.query:type_name -> common.PreparedQuery
+	100, // 28: raft.UpdatePreparedQueryOrder.filter:type_name -> common.QueryFilter
+	101, // 29: raft.UpdatePreparedQueryOrder.target:type_name -> common.QueryTarget
+	102, // 30: raft.AddEventsSinkOrder.config:type_name -> common.SinkConfig
+	103, // 31: raft.RegisterSigningKeyOrder.algorithm:type_name -> signature.Algorithm
+	104, // 32: raft.SetClusterPolicyOrder.policy:type_name -> common.ClusterPolicy
+	105, // 33: raft.QueryCheckpointState.created_at:type_name -> common.Timestamp
+	106, // 34: raft.CreateLedgerOrder.initial_schema:type_name -> common.SetMetadataFieldTypeCommand
+	107, // 35: raft.CreateLedgerOrder.mode:type_name -> common.LedgerMode
+	108, // 36: raft.CreateLedgerOrder.mirror_source:type_name -> common.MirrorSourceConfig
+	85,  // 37: raft.CreateLedgerOrder.account_types:type_name -> raft.CreateLedgerOrder.AccountTypesEntry
+	109, // 38: raft.CreateLedgerOrder.default_enforcement_mode:type_name -> common.ChartEnforcementMode
+	86,  // 39: raft.CreateLedgerOrder.metadata:type_name -> raft.CreateLedgerOrder.MetadataEntry
+	26,  // 40: raft.MirrorIngestOrder.entry:type_name -> raft.MirrorLogEntry
+	105, // 41: raft.MirrorLogEntry.date:type_name -> common.Timestamp
+	28,  // 42: raft.MirrorLogEntry.created_transaction:type_name -> raft.MirrorCreatedTransaction
+	29,  // 43: raft.MirrorLogEntry.saved_metadata:type_name -> raft.MirrorSavedMetadata
+	30,  // 44: raft.MirrorLogEntry.reverted_transaction:type_name -> raft.MirrorRevertedTransaction
+	31,  // 45: raft.MirrorLogEntry.deleted_metadata:type_name -> raft.MirrorDeletedMetadata
+	27,  // 46: raft.MirrorLogEntry.fill_gap:type_name -> raft.MirrorFillGap
+	110, // 47: raft.MirrorCreatedTransaction.postings:type_name -> common.Posting
+	87,  // 48: raft.MirrorCreatedTransaction.metadata:type_name -> raft.MirrorCreatedTransaction.MetadataEntry
+	105, // 49: raft.MirrorCreatedTransaction.timestamp:type_name -> common.Timestamp
+	88,  // 50: raft.MirrorCreatedTransaction.account_metadata:type_name -> raft.MirrorCreatedTransaction.AccountMetadataEntry
+	111, // 51: raft.MirrorSavedMetadata.target:type_name -> common.Target
+	89,  // 52: raft.MirrorSavedMetadata.metadata:type_name -> raft.MirrorSavedMetadata.MetadataEntry
+	110, // 53: raft.MirrorRevertedTransaction.reverse_postings:type_name -> common.Posting
+	90,  // 54: raft.MirrorRevertedTransaction.metadata:type_name -> raft.MirrorRevertedTransaction.MetadataEntry
+	105, // 55: raft.MirrorRevertedTransaction.timestamp:type_name -> common.Timestamp
+	111, // 56: raft.MirrorDeletedMetadata.target:type_name -> common.Target
+	42,  // 57: raft.LedgerApplyOrder.create_transaction:type_name -> raft.CreateTransactionOrder
+	45,  // 58: raft.LedgerApplyOrder.add_metadata:type_name -> raft.SaveMetadataOrder
+	46,  // 59: raft.LedgerApplyOrder.revert_transaction:type_name -> raft.RevertTransactionOrder
+	47,  // 60: raft.LedgerApplyOrder.delete_metadata:type_name -> raft.DeleteMetadataOrder
+	40,  // 61: raft.LedgerApplyOrder.set_metadata_field_type:type_name -> raft.SetMetadataFieldTypeOrder
+	41,  // 62: raft.LedgerApplyOrder.remove_metadata_field_type:type_name -> raft.RemoveMetadataFieldTypeOrder
+	35,  // 63: raft.LedgerApplyOrder.create_index:type_name -> raft.CreateIndexOrder
+	36,  // 64: raft.LedgerApplyOrder.drop_index:type_name -> raft.DropIndexOrder
+	37,  // 65: raft.LedgerApplyOrder.add_account_type:type_name -> raft.AddAccountTypeOrder
+	38,  // 66: raft.LedgerApplyOrder.remove_account_type:type_name -> raft.RemoveAccountTypeOrder
+	39,  // 67: raft.LedgerApplyOrder.update_default_enforcement_mode:type_name -> raft.UpdateDefaultEnforcementModeOrder
+	43,  // 68: raft.LedgerApplyOrder.execute_numscript:type_name -> raft.ExecuteNumscriptOrder
+	112, // 69: raft.LedgerApplyOrder.skippable_reasons:type_name -> common.ErrorReason
+	113, // 70: raft.CreateIndexOrder.id:type_name -> common.IndexID
+	113, // 71: raft.DropIndexOrder.id:type_name -> common.IndexID
+	114, // 72: raft.AddAccountTypeOrder.account_type:type_name -> common.AccountType
+	109, // 73: raft.UpdateDefaultEnforcementModeOrder.enforcement_mode:type_name -> common.ChartEnforcementMode
+	115, // 74: raft.SetMetadataFieldTypeOrder.target_type:type_name -> common.TargetType
+	116, // 75: raft.SetMetadataFieldTypeOrder.type:type_name -> common.MetadataType
+	115, // 76: raft.RemoveMetadataFieldTypeOrder.target_type:type_name -> common.TargetType
+	110, // 77: raft.CreateTransactionOrder.postings:type_name -> common.Posting
+	117, // 78: raft.CreateTransactionOrder.script:type_name -> common.Script
+	105, // 79: raft.CreateTransactionOrder.timestamp:type_name -> common.Timestamp
+	91,  // 80: raft.CreateTransactionOrder.metadata:type_name -> raft.CreateTransactionOrder.MetadataEntry
+	92,  // 81: raft.CreateTransactionOrder.account_metadata:type_name -> raft.CreateTransactionOrder.AccountMetadataEntry
+	44,  // 82: raft.CreateTransactionOrder.numscript_reference:type_name -> raft.NumscriptReference
+	117, // 83: raft.ExecuteNumscriptOrder.script:type_name -> common.Script
+	44,  // 84: raft.ExecuteNumscriptOrder.numscript_reference:type_name -> raft.NumscriptReference
+	105, // 85: raft.ExecuteNumscriptOrder.timestamp:type_name -> common.Timestamp
+	93,  // 86: raft.ExecuteNumscriptOrder.metadata:type_name -> raft.ExecuteNumscriptOrder.MetadataEntry
+	94,  // 87: raft.ExecuteNumscriptOrder.account_metadata:type_name -> raft.ExecuteNumscriptOrder.AccountMetadataEntry
+	95,  // 88: raft.NumscriptReference.vars:type_name -> raft.NumscriptReference.VarsEntry
+	111, // 89: raft.SaveMetadataOrder.target:type_name -> common.Target
+	96,  // 90: raft.SaveMetadataOrder.metadata:type_name -> raft.SaveMetadataOrder.MetadataEntry
+	97,  // 91: raft.RevertTransactionOrder.metadata:type_name -> raft.RevertTransactionOrder.MetadataEntry
+	111, // 92: raft.DeleteMetadataOrder.target:type_name -> common.Target
+	98,  // 93: raft.SaveLedgerMetadataOrder.metadata:type_name -> raft.SaveLedgerMetadataOrder.MetadataEntry
+	3,   // 94: raft.ExecutionBatch.orders:type_name -> raft.Order
+	53,  // 95: raft.ExecutionBatch.technical_updates:type_name -> raft.TechnicalUpdate
+	104, // 96: raft.SetClusterPolicyProposal.policy:type_name -> common.ClusterPolicy
+	3,   // 97: raft.Proposal.orders:type_name -> raft.Order
+	105, // 98: raft.Proposal.date:type_name -> common.Timestamp
+	76,  // 99: raft.Proposal.execution_plan:type_name -> raft.ExecutionPlan
+	118, // 100: raft.Proposal.caller_snapshot:type_name -> common.CallerSnapshot
+	119, // 101: raft.Proposal.idempotency:type_name -> common.Idempotency
+	120, // 102: raft.Proposal.signature:type_name -> signature.SignedApplyBatch
+	53,  // 103: raft.Proposal.technical_updates:type_name -> raft.TechnicalUpdate
+	50,  // 104: raft.Proposal.batch:type_name -> raft.ExecutionBatch
+	51,  // 105: raft.Proposal.set_cluster_policy:type_name -> raft.SetClusterPolicyProposal
+	121, // 106: raft.Proposal.capability_activation:type_name -> common.CapabilityActivation
+	71,  // 107: raft.TechnicalUpdate.mirror_sync:type_name -> raft.MirrorSyncUpdate
+	72,  // 108: raft.TechnicalUpdate.events_sink:type_name -> raft.EventsSinkUpdate
+	70,  // 109: raft.TechnicalUpdate.idempotency_eviction:type_name -> raft.IdempotencyEviction
+	122, // 110: raft.TechnicalUpdate.cluster_config:type_name -> common.ClusterConfig
+	61,  // 111: raft.TechnicalUpdate.backup_order:type_name -> raft.BackupOrder
+	54,  // 112: raft.TechnicalUpdate.drain_marker:type_name -> raft.DrainMarker
+	55,  // 113: raft.TechnicalUpdate.drain_release:type_name -> raft.DrainRelease
+	58,  // 114: raft.BackupDestination.s3:type_name -> raft.S3BackupTarget
+	59,  // 115: raft.BackupDestination.azure:type_name -> raft.AzureBackupTarget
+	0,   // 116: raft.BackupJob.kind:type_name -> raft.BackupKind
+	1,   // 117: raft.BackupJob.status:type_name -> raft.BackupJobStatus
+	57,  // 118: raft.BackupJob.destination:type_name -> raft.BackupDestination
+	67,  // 119: raft.BackupJob.publication_intent:type_name -> raft.BackupPublicationIntent
+	63,  // 120: raft.BackupJob.credentials:type_name -> raft.BackupCredentials
+	62,  // 121: raft.BackupOrder.start:type_name -> raft.BackupOrderStart
+	66,  // 122: raft.BackupOrder.complete:type_name -> raft.BackupOrderComplete
+	69,  // 123: raft.BackupOrder.fail:type_name -> raft.BackupOrderFail
+	67,  // 124: raft.BackupOrder.publish_intent:type_name -> raft.BackupPublicationIntent
+	57,  // 125: raft.BackupOrderStart.destination:type_name -> raft.BackupDestination
+	63,  // 126: raft.BackupOrderStart.credentials:type_name -> raft.BackupCredentials
+	64,  // 127: raft.BackupCredentials.s3:type_name -> raft.S3BackupCredentials
+	65,  // 128: raft.BackupCredentials.azure:type_name -> raft.AzureBackupCredentials
+	123, // 129: raft.MirrorSyncUpdate.error:type_name -> common.MirrorSyncError
+	124, // 130: raft.EventsSinkUpdate.error:type_name -> common.SinkError
+	125, // 131: raft.CreatedLogOrReference.created_log:type_name -> common.Log
+	126, // 132: raft.VolumePair.input:type_name -> common.Uint256
+	126, // 133: raft.VolumePair.output:type_name -> common.Uint256
+	77,  // 134: raft.ExecutionPlan.attributes:type_name -> raft.AttributeCoverage
+	79,  // 135: raft.ExecutionPlan.idempotency_keys:type_name -> raft.ReloadIdempotencyKey
+	84,  // 136: raft.AttributeCoverage.id:type_name -> raft.AttributeID
+	78,  // 137: raft.AttributeCoverage.value:type_name -> raft.AttributeValue
+	127, // 138: raft.ReloadIdempotencyKey.value:type_name -> common.IdempotencyKeyValue
+	114, // 139: raft.CreateLedgerOrder.AccountTypesEntry.value:type_name -> common.AccountType
+	128, // 140: raft.CreateLedgerOrder.MetadataEntry.value:type_name -> common.MetadataValue
+	128, // 141: raft.MirrorCreatedTransaction.MetadataEntry.value:type_name -> common.MetadataValue
+	129, // 142: raft.MirrorCreatedTransaction.AccountMetadataEntry.value:type_name -> common.MetadataMap
+	128, // 143: raft.MirrorSavedMetadata.MetadataEntry.value:type_name -> common.MetadataValue
+	128, // 144: raft.MirrorRevertedTransaction.MetadataEntry.value:type_name -> common.MetadataValue
+	128, // 145: raft.CreateTransactionOrder.MetadataEntry.value:type_name -> common.MetadataValue
+	129, // 146: raft.CreateTransactionOrder.AccountMetadataEntry.value:type_name -> common.MetadataMap
+	128, // 147: raft.ExecuteNumscriptOrder.MetadataEntry.value:type_name -> common.MetadataValue
+	129, // 148: raft.ExecuteNumscriptOrder.AccountMetadataEntry.value:type_name -> common.MetadataMap
+	128, // 149: raft.SaveMetadataOrder.MetadataEntry.value:type_name -> common.MetadataValue
+	128, // 150: raft.RevertTransactionOrder.MetadataEntry.value:type_name -> common.MetadataValue
+	128, // 151: raft.SaveLedgerMetadataOrder.MetadataEntry.value:type_name -> common.MetadataValue
+	152, // [152:152] is the sub-list for method output_type
+	152, // [152:152] is the sub-list for method input_type
+	152, // [152:152] is the sub-list for extension type_name
+	152, // [152:152] is the sub-list for extension extendee
+	0,   // [0:152] is the sub-list for field type_name
 }
 
 func init() { file_raft_cmd_proto_init() }
@@ -7381,7 +7424,7 @@ func file_raft_cmd_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_raft_cmd_proto_rawDesc), len(file_raft_cmd_proto_rawDesc)),
-			NumEnums:      2,
+			NumEnums:      3,
 			NumMessages:   96,
 			NumExtensions: 0,
 			NumServices:   0,

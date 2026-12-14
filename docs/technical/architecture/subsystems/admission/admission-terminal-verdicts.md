@@ -75,7 +75,7 @@ order. Three forms exist:
   the retryable, unaudited `PRELOAD_UNAVAILABLE`. This form is correct only when
   a later attempt can complete preparation. Otherwise a fresh request loops on
   `PRELOAD_UNAVAILABLE`.
-- Re-plan forwarding: `OrderTechnical.numscript_planning_failed` tells the FSM
+- Re-plan forwarding: a `REPLAN` preparation journal tells the FSM
   that admission's Numscript planning failed. The order carries the keys
   planning read and the input checkpoints over their values. Past its own state-dependent
   branch the FSM re-runs the same planning in place of execution. The same
@@ -113,7 +113,7 @@ business proposal in this order:
       `CreateTransaction` the handler checks the reference length, the
       reference conflict, the Numscript reference, and then compiles and
       executes the script, or re-plans it when the order carries
-      `numscript_planning_failed`.
+      a `REPLAN` journal.
    3. **Skip matching**: if the handler returns an error whose reason is in the
       order's `skippable_reasons`, `matchOrderSkip` turns it into an
       `OrderSkippedLog`. The order's staged writes are dropped and the batch

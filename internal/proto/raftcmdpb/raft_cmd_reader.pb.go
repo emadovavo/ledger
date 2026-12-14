@@ -123,7 +123,6 @@ func NewOrderListReader(s []*Order) OrderListReader { return orderListReadonly(s
 type OrderTechnicalReader interface {
 	GetCoverageBits() []byte
 	GetPreloadUnavailable() bool
-	GetNumscriptPlanningFailed() bool
 	GetPreparationReadJournal() PreparationReadJournalReader
 	Mutate() *OrderTechnical
 }
@@ -136,10 +135,6 @@ func (r *orderTechnicalReadonly) GetCoverageBits() []byte {
 
 func (r *orderTechnicalReadonly) GetPreloadUnavailable() bool {
 	return (*OrderTechnical)(r).GetPreloadUnavailable()
-}
-
-func (r *orderTechnicalReadonly) GetNumscriptPlanningFailed() bool {
-	return (*OrderTechnical)(r).GetNumscriptPlanningFailed()
 }
 
 func (r *orderTechnicalReadonly) GetPreparationReadJournal() PreparationReadJournalReader {
@@ -208,6 +203,7 @@ func NewOrderTechnicalListReader(s []*OrderTechnical) OrderTechnicalListReader {
 // Call Mutate() to obtain a mutable clone.
 type PreparationReadJournalReader interface {
 	GetReads() [][]byte
+	GetOutcome() PreparationReadJournal_Outcome
 	Mutate() *PreparationReadJournal
 }
 
@@ -223,6 +219,10 @@ func (r *preparationReadJournalReadonly) GetReads() [][]byte {
 		out[i] = bytes.Clone(b)
 	}
 	return out
+}
+
+func (r *preparationReadJournalReadonly) GetOutcome() PreparationReadJournal_Outcome {
+	return (*PreparationReadJournal)(r).GetOutcome()
 }
 
 func (r *preparationReadJournalReadonly) Mutate() *PreparationReadJournal {

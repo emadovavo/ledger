@@ -186,7 +186,7 @@ A scripted create or Numscript execution that carries a reference and whitelists
 and must replay that outcome after the reference registry changes, including a
 ledger deletion that purges it. Admission plans the script whether or not it
 predicts the skip. A planning failure is forwarded with
-`OrderTechnical.numscript_planning_failed`, the keys planning read and their
+a `REPLAN` preparation journal, the keys planning read and their
 preparation journal when the skip is predicted, or when the request is keyed and
 admission would otherwise refuse the failure. A keyed state-dependent failure
 not predicted to skip keeps `preload_unavailable`: the FSM skips it when its

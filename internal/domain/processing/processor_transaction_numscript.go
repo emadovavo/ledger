@@ -316,12 +316,12 @@ func replanFailedScript(
 ) domain.Describable {
 	if script == nil || script.GetPlain() == "" {
 		return &domain.ErrInvalidExecutionPlan{
-			Reason_: "order marked numscript_planning_failed carries no script",
+			Reason_: "preparation journal requests re-planning without a script",
 		}
 	}
 
 	if journal == nil {
-		return &domain.ErrInvalidExecutionPlan{Reason_: "order marked numscript_planning_failed carries no preparation journal"}
+		return &domain.ErrInvalidExecutionPlan{Reason_: "re-planning requires a preparation journal"}
 	}
 
 	source := &declaredValueSource{scopeValueSource{store: s, ledgerName: ledgerName}}

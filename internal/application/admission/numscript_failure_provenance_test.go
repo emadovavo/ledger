@@ -171,7 +171,7 @@ send $amt (
 			err := runResolveProvenance(t, admission, []*raftcmdpb.Order{order}, true)
 
 			require.NoError(t, err, "a keyed reference must reach the FSM dedup gate")
-			require.True(t, order.GetTechnical().GetNumscriptPlanningFailed())
+			require.Equal(t, raftcmdpb.PreparationReadJournal_REPLAN, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
 			require.False(t, order.GetTechnical().GetPreloadUnavailable(),
 				"a failure no state read caused would loop on PRELOAD_UNAVAILABLE")
 		})

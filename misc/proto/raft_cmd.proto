@@ -64,21 +64,9 @@ message OrderTechnical {
   // order when the reference exists. See EN-1406. Generic on purpose: any
   // future "preload could not be built" cause reuses this flag.
   bool preload_unavailable = 2;
-  // numscript_planning_failed marks a CreateTransaction or ExecuteNumscript
-  // whose Numscript planning failed at admission and whose failure the FSM
-  // decides: an order the FSM can skip before it reaches the script (a
-  // reference with TRANSACTION_REFERENCE_CONFLICT skippable), or a Numscript
-  // library reference under an idempotency key. The order's coverage holds
-  // the keys planning read before it failed and preparation_read_journal
-  // binds those reads. The FSM runs its usual prologue, so a reference conflict
-  // still skips the order. Past the prologue it re-runs the same planning in
-  // place of execution: the same failure over the same inputs is the order's
-  // outcome, anything else is ERROR_REASON_STALE_INPUTS_RESOLUTION
-  // (retryable).
-  bool numscript_planning_failed = 3;
   // Exact logical reads in call order. Successful preparation can have zero
   // reads. A failed preparation binds the reads that completed before failure.
-  PreparationReadJournal preparation_read_journal = 4;
+  PreparationReadJournal preparation_read_journal = 3;
 }
 
 // PreparationReadJournal reuses the order's coverage for access control.
@@ -87,6 +75,13 @@ message OrderTechnical {
 message PreparationReadJournal {
   // Each entry contains two 16-byte fingerprints: typed key, then value.
   repeated bytes reads = 1;
+  enum Outcome {
+    READY = 0;
+    // Admission could only plan up to a failure. Apply repeats planning
+    // after the usual idempotency and transaction-reference checks.
+    REPLAN = 1;
+  }
+  Outcome outcome = 2;
 }
 
 // LedgerScopedOrder is the wrapper for every Order variant that targets a

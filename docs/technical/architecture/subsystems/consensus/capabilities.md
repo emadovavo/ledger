@@ -247,10 +247,9 @@ those that ignore it. The marker is the persisted declaration: an entry without
 it keeps its historical semantics on replay, and the stopped upgrade guarantees
 that no voter that ignores the marker applies an entry that carries it.
 
-`OrderTechnical.numscript_planning_failed` is such a marker. An RC.7
-FSM re-plans the script of a flagged order and returns the planning failure; an
-RC.6 FSM ignores the flag and executes the script. Only RC.7 leaders produce
-flagged orders, after the
+A `REPLAN` preparation journal is such a marker. An RC.7 FSM repeats planning
+and can return the reproduced failure. Only RC.7 leaders produce these journals
+after the
 [stopped RC.6 to RC.7 upgrade](../../../../ops/upgrades.md#operator-required-stopped-restart).
 A cluster not managed by the operator must stop every RC.6 member before
 starting an RC.7 member.
