@@ -42,9 +42,6 @@ message Order {
 // idempotency hash is computed over the pure request and cannot silently drift
 // when a new technical field is added.
 message OrderTechnical {
-  reserved 2;
-  reserved "inputs_resolution_hash";
-
   // coverage_bits is a packed bitset over ExecutionPlan.attributes restricting
   // which entries this single order may read. Bit i (byteIdx = i/8,
   // bit-within-byte = i%8, LSB-first) is set iff attributes[i] covers a key this
@@ -66,7 +63,7 @@ message OrderTechnical {
   // an order that whitelists TRANSACTION_REFERENCE_CONFLICT, and skips the
   // order when the reference exists. See EN-1406. Generic on purpose: any
   // future "preload could not be built" cause reuses this flag.
-  bool preload_unavailable = 3;
+  bool preload_unavailable = 2;
   // revert_target_digest binds what admission observed of a revert's target
   // transaction when it derived that order's volume coverage. Admission reads
   // the target's postings from the local store with no read barrier, so a
@@ -80,13 +77,13 @@ message OrderTechnical {
   // batch creates it. The comparison runs after the handler's existing target
   // checks, so a target that is unknown or already reverted keeps returning
   // those reasons. Empty for every non-revert order.
-  bytes revert_target_digest = 4;
+  bytes revert_target_digest = 3;
   // Chained eight-byte checkpoints for Numscript query batches that add a new
   // input key. Hash the v2 domain tag, the previous checkpoint if present,
   // the count of new keys, then each new typed key and value in sorted order
   // using length-delimited fields. Repeated reads add no checkpoint. Apply
   // compares each checkpoint before following a dependent read.
-  repeated bytes input_checkpoints = 5;
+  repeated bytes input_checkpoints = 4;
   // numscript_planning_failed marks a CreateTransaction or ExecuteNumscript
   // whose Numscript planning failed at admission and whose failure the FSM
   // decides: an order the FSM can skip before it reaches the script (a
@@ -99,11 +96,11 @@ message OrderTechnical {
   // place of execution: the same failure over the same inputs is the order's
   // outcome, anything else is ERROR_REASON_STALE_INPUTS_RESOLUTION
   // (retryable).
-  bool numscript_planning_failed = 6;
+  bool numscript_planning_failed = 5;
   // Exact logical reads of the successful preparation path, in call order.
   // Presence (including an empty journal) selects ordered verification on an
   // order carrying the PreparationReadJournal proposal capability.
-  PreparationReadJournal preparation_read_journal = 7;
+  PreparationReadJournal preparation_read_journal = 6;
 }
 
 // PreparationReadJournal reuses the order's coverage for access control.

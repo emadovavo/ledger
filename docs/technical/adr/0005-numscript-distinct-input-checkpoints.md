@@ -114,6 +114,7 @@ passed in the experimental branch. The independent RC.7 signing schema-4
 change selects a full stop and fresh-storage cutover instead of a restart on
 RC.6 volumes. Its release gate proves that the ordinary image upgrade is
 rejected and that the fresh cluster starts and writes after all RC.6 voters
-stop. The cutover leaves the RC.6 WAL with the RC.6 volumes and reserves the
-former aggregate-hash field in RC.7. Historical benchmark measurements used
+stop. The cutover leaves the RC.6 WAL with the RC.6 volumes. RC.7 removes the
+aggregate hash and compacts the internal `OrderTechnical` field numbers.
+Historical benchmark measurements used
 the aggregate-hash implementation available before this removal.

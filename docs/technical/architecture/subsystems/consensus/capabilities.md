@@ -392,10 +392,13 @@ in each query batch; repeated reads add no checkpoint. Apply
 compares each checkpoint during coverage-gated resolution before following a
 changed dependency, returning retryable stale when a value moved. The
 checkpoint payload is the persisted semantic marker. The RC.7 schema 4
-cutover starts a fresh cluster after stopping every RC.6 voter. The former
-aggregate-hash field is reserved in RC.7. RC.6 volumes and their WAL stay
-available for rollback with the RC.6 binaries. The service protocol revision
-remains unchanged. No capability activation is needed at this stopped boundary.
+cutover starts a fresh cluster after stopping every RC.6 voter. RC.7 removes
+the aggregate hash and compacts the internal `OrderTechnical` field numbers
+under that boundary. The release format also requires fresh volumes when
+coming from a development build with the previous numbering. RC.6 volumes
+and their WAL stay available for rollback with the RC.6 binaries. The service
+protocol revision remains unchanged. No capability activation is needed at
+this stopped boundary.
 
 A change confined to read paths needs no capability either, even when it
 touches a file the capability-contract gate watches. `common.proto` also

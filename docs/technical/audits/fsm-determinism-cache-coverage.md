@@ -142,7 +142,8 @@ new checkpoints and checks repeated values before re-resolution can follow
 changed metadata to an undeclared key. A shifted value must be retryable; a
 matching checkpoint prefix followed by an undeclared read must remain fatal.
 Exercise repeated and batched reads, a successful second admission, and replay
-of an unmarked checkpointed order after journal activation. See
+of an unmarked checkpointed order after journal activation. The RC.7 wire
+fixture must pin the compact OrderTechnical tags independently of the serializers. See
 [preload.md](../architecture/subsystems/fsm/preload.md#coverage-derived-from-a-read-must-bind-that-read).
 
 The comparison also sits behind, not in front of, the handler's existing checks

@@ -271,7 +271,7 @@ type OrderTechnical struct {
 	// an order that whitelists TRANSACTION_REFERENCE_CONFLICT, and skips the
 	// order when the reference exists. See EN-1406. Generic on purpose: any
 	// future "preload could not be built" cause reuses this flag.
-	PreloadUnavailable bool `protobuf:"varint,3,opt,name=preload_unavailable,json=preloadUnavailable,proto3" json:"preload_unavailable,omitempty"`
+	PreloadUnavailable bool `protobuf:"varint,2,opt,name=preload_unavailable,json=preloadUnavailable,proto3" json:"preload_unavailable,omitempty"`
 	// revert_target_digest binds what admission observed of a revert's target
 	// transaction when it derived that order's volume coverage. Admission reads
 	// the target's postings from the local store with no read barrier, so a
@@ -285,13 +285,13 @@ type OrderTechnical struct {
 	// batch creates it. The comparison runs after the handler's existing target
 	// checks, so a target that is unknown or already reverted keeps returning
 	// those reasons. Empty for every non-revert order.
-	RevertTargetDigest []byte `protobuf:"bytes,4,opt,name=revert_target_digest,json=revertTargetDigest,proto3" json:"revert_target_digest,omitempty"`
+	RevertTargetDigest []byte `protobuf:"bytes,3,opt,name=revert_target_digest,json=revertTargetDigest,proto3" json:"revert_target_digest,omitempty"`
 	// Chained eight-byte checkpoints for Numscript query batches that add a new
 	// input key. Hash the v2 domain tag, the previous checkpoint if present,
 	// the count of new keys, then each new typed key and value in sorted order
 	// using length-delimited fields. Repeated reads add no checkpoint. Apply
 	// compares each checkpoint before following a dependent read.
-	InputCheckpoints [][]byte `protobuf:"bytes,5,rep,name=input_checkpoints,json=inputCheckpoints,proto3" json:"input_checkpoints,omitempty"`
+	InputCheckpoints [][]byte `protobuf:"bytes,4,rep,name=input_checkpoints,json=inputCheckpoints,proto3" json:"input_checkpoints,omitempty"`
 	// numscript_planning_failed marks a CreateTransaction or ExecuteNumscript
 	// whose Numscript planning failed at admission and whose failure the FSM
 	// decides: an order the FSM can skip before it reaches the script (a
@@ -304,11 +304,11 @@ type OrderTechnical struct {
 	// place of execution: the same failure over the same inputs is the order's
 	// outcome, anything else is ERROR_REASON_STALE_INPUTS_RESOLUTION
 	// (retryable).
-	NumscriptPlanningFailed bool `protobuf:"varint,6,opt,name=numscript_planning_failed,json=numscriptPlanningFailed,proto3" json:"numscript_planning_failed,omitempty"`
+	NumscriptPlanningFailed bool `protobuf:"varint,5,opt,name=numscript_planning_failed,json=numscriptPlanningFailed,proto3" json:"numscript_planning_failed,omitempty"`
 	// Exact logical reads of the successful preparation path, in call order.
 	// Presence (including an empty journal) selects ordered verification on an
 	// order carrying the PreparationReadJournal proposal capability.
-	PreparationReadJournal *PreparationReadJournal `protobuf:"bytes,7,opt,name=preparation_read_journal,json=preparationReadJournal,proto3" json:"preparation_read_journal,omitempty"`
+	PreparationReadJournal *PreparationReadJournal `protobuf:"bytes,6,opt,name=preparation_read_journal,json=preparationReadJournal,proto3" json:"preparation_read_journal,omitempty"`
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
 }
@@ -6547,14 +6547,14 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\rledger_scoped\x18\x01 \x01(\v2\x17.raft.LedgerScopedOrderH\x00R\fledgerScoped\x12>\n" +
 	"\rsystem_scoped\x18\x02 \x01(\v2\x17.raft.SystemScopedOrderH\x00R\fsystemScoped\x122\n" +
 	"\ttechnical\x18\x03 \x01(\v2\x14.raft.OrderTechnicalR\ttechnicalB\x06\n" +
-	"\x04type\"\xf7\x02\n" +
+	"\x04type\"\xd9\x02\n" +
 	"\x0eOrderTechnical\x12#\n" +
 	"\rcoverage_bits\x18\x01 \x01(\fR\fcoverageBits\x12/\n" +
-	"\x13preload_unavailable\x18\x03 \x01(\bR\x12preloadUnavailable\x120\n" +
-	"\x14revert_target_digest\x18\x04 \x01(\fR\x12revertTargetDigest\x12+\n" +
-	"\x11input_checkpoints\x18\x05 \x03(\fR\x10inputCheckpoints\x12:\n" +
-	"\x19numscript_planning_failed\x18\x06 \x01(\bR\x17numscriptPlanningFailed\x12V\n" +
-	"\x18preparation_read_journal\x18\a \x01(\v2\x1c.raft.PreparationReadJournalR\x16preparationReadJournalJ\x04\b\x02\x10\x03R\x16inputs_resolution_hash\".\n" +
+	"\x13preload_unavailable\x18\x02 \x01(\bR\x12preloadUnavailable\x120\n" +
+	"\x14revert_target_digest\x18\x03 \x01(\fR\x12revertTargetDigest\x12+\n" +
+	"\x11input_checkpoints\x18\x04 \x03(\fR\x10inputCheckpoints\x12:\n" +
+	"\x19numscript_planning_failed\x18\x05 \x01(\bR\x17numscriptPlanningFailed\x12V\n" +
+	"\x18preparation_read_journal\x18\x06 \x01(\v2\x1c.raft.PreparationReadJournalR\x16preparationReadJournal\".\n" +
 	"\x16PreparationReadJournal\x12\x14\n" +
 	"\x05reads\x18\x01 \x03(\fR\x05reads\"\xda\x06\n" +
 	"\x11LedgerScopedOrder\x12\x16\n" +

@@ -6727,7 +6727,7 @@ func (m *OrderTechnical) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= size
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(size))
 		i--
-		dAtA[i] = 0x3a
+		dAtA[i] = 0x32
 	}
 	if m.NumscriptPlanningFailed {
 		i--
@@ -6737,7 +6737,7 @@ func (m *OrderTechnical) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 			dAtA[i] = 0
 		}
 		i--
-		dAtA[i] = 0x30
+		dAtA[i] = 0x28
 	}
 	if len(m.InputCheckpoints) > 0 {
 		for iNdEx := len(m.InputCheckpoints) - 1; iNdEx >= 0; iNdEx-- {
@@ -6745,7 +6745,7 @@ func (m *OrderTechnical) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 			copy(dAtA[i:], m.InputCheckpoints[iNdEx])
 			i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.InputCheckpoints[iNdEx])))
 			i--
-			dAtA[i] = 0x2a
+			dAtA[i] = 0x22
 		}
 	}
 	if len(m.RevertTargetDigest) > 0 {
@@ -6753,7 +6753,7 @@ func (m *OrderTechnical) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		copy(dAtA[i:], m.RevertTargetDigest)
 		i = protohelpers.EncodeVarint(dAtA, i, uint64(len(m.RevertTargetDigest)))
 		i--
-		dAtA[i] = 0x22
+		dAtA[i] = 0x1a
 	}
 	if m.PreloadUnavailable {
 		i--
@@ -6763,7 +6763,7 @@ func (m *OrderTechnical) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 			dAtA[i] = 0
 		}
 		i--
-		dAtA[i] = 0x18
+		dAtA[i] = 0x10
 	}
 	if len(m.CoverageBits) > 0 {
 		i -= len(m.CoverageBits)
@@ -15732,7 +15732,7 @@ func (m *OrderTechnical) UnmarshalVT(dAtA []byte) error {
 				m.CoverageBits = []byte{}
 			}
 			iNdEx = postIndex
-		case 3:
+		case 2:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field PreloadUnavailable", wireType)
 			}
@@ -15752,7 +15752,7 @@ func (m *OrderTechnical) UnmarshalVT(dAtA []byte) error {
 				}
 			}
 			m.PreloadUnavailable = bool(v != 0)
-		case 4:
+		case 3:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field RevertTargetDigest", wireType)
 			}
@@ -15786,7 +15786,7 @@ func (m *OrderTechnical) UnmarshalVT(dAtA []byte) error {
 				m.RevertTargetDigest = []byte{}
 			}
 			iNdEx = postIndex
-		case 5:
+		case 4:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field InputCheckpoints", wireType)
 			}
@@ -15818,7 +15818,7 @@ func (m *OrderTechnical) UnmarshalVT(dAtA []byte) error {
 			m.InputCheckpoints = append(m.InputCheckpoints, make([]byte, postIndex-iNdEx))
 			copy(m.InputCheckpoints[len(m.InputCheckpoints)-1], dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
-		case 6:
+		case 5:
 			if wireType != 0 {
 				return fmt.Errorf("proto: wrong wireType = %d for field NumscriptPlanningFailed", wireType)
 			}
@@ -15838,7 +15838,7 @@ func (m *OrderTechnical) UnmarshalVT(dAtA []byte) error {
 				}
 			}
 			m.NumscriptPlanningFailed = bool(v != 0)
-		case 7:
+		case 6:
 			if wireType != 2 {
 				return fmt.Errorf("proto: wrong wireType = %d for field PreparationReadJournal", wireType)
 			}

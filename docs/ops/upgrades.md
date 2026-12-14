@@ -330,9 +330,11 @@ dependency. A metadata shift that redirects a balance read returns retryable
 `STALE_INPUTS_RESOLUTION`; RC.6 classifies the same coverage miss as fatal.
 Schema 4 requires the fresh-storage cutover for RC.7. Stop
 every RC.6 voter, retain its data and WAL volumes only for rollback, and start
-RC.7 on separate empty volumes. RC.7 reserves the former
-`OrderTechnical.inputs_resolution_hash` field.
-The RC.6 WAL stays with the RC.6 volumes. A rollback resumes the untouched
+RC.7 on separate empty volumes. RC.7 removes the Numscript aggregate input
+hash and renumbers the remaining `OrderTechnical` fields. Earlier RC.7
+development builds with the previous layout also need separate empty data
+and WAL directories when moving to this layout. The RC.6 WAL stays with the
+RC.6 volumes. A rollback resumes the untouched
 RC.6 cluster after stopping RC.7 and loses any writes made on RC.7.
 Clients can retry a stale response against the upgraded cluster; no request
 shape or service protocol revision changes.
