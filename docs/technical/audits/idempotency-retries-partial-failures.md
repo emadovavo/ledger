@@ -206,7 +206,11 @@ scripted order that reaches preparation requires a journal. Prove that a
 retained outcome and an eligible reference skip still take precedence over a
 missing journal, and that reaching preparation without it leaves no audit
 entry or idempotency result. Exercise the same precedence when admission
-forwards a preparation gap after exhausting its read budget. The
+forwards `READ_LIMIT_EXCEEDED`, then prove that a fresh request which reaches
+the limit returns terminal `EXECUTION_PLAN_TOO_LARGE` without freezing the
+key. Grow the serialized plan of a keyed retry while keeping its intent
+unchanged. The reduced batch must replay a live key, preserve key-conflict
+semantics, and refuse a fresh key without executing any order. The
 marker relies on the stopped RC.6 to RC.7 restart. It is Raft-only execution
 metadata: audit items keep the business order. See
 [the admission contract](../architecture/subsystems/admission/idempotency.md#replay-after-a-skipped-scripted-transaction).

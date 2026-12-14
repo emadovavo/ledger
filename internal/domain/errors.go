@@ -1773,8 +1773,8 @@ func (e *ErrInvalidCallerAttribution) Error() string {
 func (*ErrInvalidCallerAttribution) Kind() ErrorKind { return KindInternal }
 
 // ErrExecutionPlanTooLarge reports a proposal that exceeds a budget for
-// distinct attributes, preparation reads, or encoded bytes before Raft
-// submission. The client can reduce or split the request and retry.
+// distinct attributes, preparation reads, or encoded bytes. The client can
+// reduce or split the request and retry.
 type ErrExecutionPlanTooLarge struct {
 	Size  int
 	Limit int

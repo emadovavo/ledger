@@ -199,6 +199,7 @@ func NewOrderTechnicalListReader(s []*OrderTechnical) OrderTechnicalListReader {
 type PreparationReadJournalReader interface {
 	GetReads() [][]byte
 	GetOutcome() PreparationReadJournal_Outcome
+	GetLimitExceeded() ExecutionPlanLimitReader
 	Mutate() *PreparationReadJournal
 }
 
@@ -218,6 +219,14 @@ func (r *preparationReadJournalReadonly) GetReads() [][]byte {
 
 func (r *preparationReadJournalReadonly) GetOutcome() PreparationReadJournal_Outcome {
 	return (*PreparationReadJournal)(r).GetOutcome()
+}
+
+func (r *preparationReadJournalReadonly) GetLimitExceeded() ExecutionPlanLimitReader {
+	v := (*PreparationReadJournal)(r).GetLimitExceeded()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
 }
 
 func (r *preparationReadJournalReadonly) Mutate() *PreparationReadJournal {
@@ -272,6 +281,83 @@ func (l preparationReadJournalListReadonly) Range(yield func(int, PreparationRea
 // view aliases the underlying slice; do not mutate s afterwards.
 func NewPreparationReadJournalListReader(s []*PreparationReadJournal) PreparationReadJournalListReader {
 	return preparationReadJournalListReadonly(s)
+}
+
+// ExecutionPlanLimitReader provides read-only access to ExecutionPlanLimit.
+// Call Mutate() to obtain a mutable clone.
+type ExecutionPlanLimitReader interface {
+	GetSize() int64
+	GetLimit() int64
+	GetUnit() string
+	Mutate() *ExecutionPlanLimit
+}
+
+type executionPlanLimitReadonly ExecutionPlanLimit
+
+func (r *executionPlanLimitReadonly) GetSize() int64 {
+	return (*ExecutionPlanLimit)(r).GetSize()
+}
+
+func (r *executionPlanLimitReadonly) GetLimit() int64 {
+	return (*ExecutionPlanLimit)(r).GetLimit()
+}
+
+func (r *executionPlanLimitReadonly) GetUnit() string {
+	return (*ExecutionPlanLimit)(r).GetUnit()
+}
+
+func (r *executionPlanLimitReadonly) Mutate() *ExecutionPlanLimit {
+	return (*ExecutionPlanLimit)(r).CloneVT()
+}
+
+// AsReader returns a read-only view of this ExecutionPlanLimit.
+func (m *ExecutionPlanLimit) AsReader() ExecutionPlanLimitReader {
+	if m == nil {
+		return nil
+	}
+	return (*executionPlanLimitReadonly)(m)
+}
+
+// Mutate returns a mutable deep clone of this ExecutionPlanLimit.
+func (m *ExecutionPlanLimit) Mutate() *ExecutionPlanLimit {
+	return m.CloneVT()
+}
+
+// ExecutionPlanLimitListReader provides read-only iteration over []*ExecutionPlanLimit.
+type ExecutionPlanLimitListReader interface {
+	Len() int
+	Get(i int) ExecutionPlanLimitReader
+	Range(yield func(int, ExecutionPlanLimitReader) bool)
+}
+
+type executionPlanLimitListReadonly []*ExecutionPlanLimit
+
+func (l executionPlanLimitListReadonly) Len() int { return len(l) }
+
+func (l executionPlanLimitListReadonly) Get(i int) ExecutionPlanLimitReader {
+	v := l[i]
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
+}
+
+func (l executionPlanLimitListReadonly) Range(yield func(int, ExecutionPlanLimitReader) bool) {
+	for i, v := range l {
+		var r ExecutionPlanLimitReader
+		if v != nil {
+			r = v.AsReader()
+		}
+		if !yield(i, r) {
+			return
+		}
+	}
+}
+
+// NewExecutionPlanLimitListReader wraps s for read-only iteration. The returned
+// view aliases the underlying slice; do not mutate s afterwards.
+func NewExecutionPlanLimitListReader(s []*ExecutionPlanLimit) ExecutionPlanLimitListReader {
+	return executionPlanLimitListReadonly(s)
 }
 
 // LedgerScopedOrderReader provides read-only access to LedgerScopedOrder.
@@ -4514,6 +4600,7 @@ func NewDeleteLedgerMetadataOrderListReader(s []*DeleteLedgerMetadataOrder) Dele
 type ExecutionBatchReader interface {
 	GetOrders() OrderListReader
 	GetTechnicalUpdates() TechnicalUpdateListReader
+	GetPlanLimitExceeded() ExecutionPlanLimitReader
 	Mutate() *ExecutionBatch
 }
 
@@ -4525,6 +4612,14 @@ func (r *executionBatchReadonly) GetOrders() OrderListReader {
 
 func (r *executionBatchReadonly) GetTechnicalUpdates() TechnicalUpdateListReader {
 	return NewTechnicalUpdateListReader((*ExecutionBatch)(r).GetTechnicalUpdates())
+}
+
+func (r *executionBatchReadonly) GetPlanLimitExceeded() ExecutionPlanLimitReader {
+	v := (*ExecutionBatch)(r).GetPlanLimitExceeded()
+	if v == nil {
+		return nil
+	}
+	return v.AsReader()
 }
 
 func (r *executionBatchReadonly) Mutate() *ExecutionBatch {

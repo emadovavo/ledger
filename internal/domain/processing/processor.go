@@ -55,8 +55,9 @@ type Context struct {
 	// PreparationReads verifies the logical reads bound by admission.
 	PreparationReads *domain.PreparationReadJournal
 
-	// PreparationOutcome selects execution, re-planning, or a preparation gap.
+	// PreparationOutcome selects execution, re-planning, or a preparation failure.
 	PreparationOutcome raftcmdpb.PreparationReadJournal_Outcome
+	preparationLimit   *raftcmdpb.ExecutionPlanLimit
 
 	// batchInitialNextTxID is the NextTransactionId each ledger carried before
 	// this batch mutated it, captured by processApply on the first *apply* order
@@ -573,6 +574,7 @@ func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Co
 	ctx.Scope = s
 	ctx.PreparationOutcome = raftcmdpb.PreparationReadJournal_READY
 	ctx.PreparationReads = nil
+	ctx.preparationLimit = nil
 	if journal := order.GetTechnical().GetPreparationReadJournal(); journal != nil && !ctx.auditReplay {
 		apply := order.GetLedgerScoped().GetApply()
 		create := apply.GetCreateTransaction()
@@ -581,6 +583,9 @@ func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Co
 			(len(create.GetPostings()) == 0 && create.GetScript().GetPlain() != "") ||
 			execute.GetNumscriptReference() != nil || execute.GetScript().GetPlain() != ""
 		ctx.PreparationOutcome = journal.GetOutcome()
+		if journal.GetLimitExceeded() != nil && ctx.PreparationOutcome != raftcmdpb.PreparationReadJournal_READ_LIMIT_EXCEEDED {
+			return nil, &domain.ErrInvalidExecutionPlan{Reason_: "preparation journal carries an unexpected read limit"}
+		}
 		switch ctx.PreparationOutcome {
 		case raftcmdpb.PreparationReadJournal_READY:
 			if !scripted && apply.GetRevertTransaction() == nil {
@@ -596,6 +601,11 @@ func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Co
 			if failure := preparationGapVerdict(order, journal); failure != nil {
 				return nil, failure
 			}
+		case raftcmdpb.PreparationReadJournal_READ_LIMIT_EXCEEDED:
+			if !scripted || len(journal.GetReads()) != 0 || journal.GetLimitExceeded() == nil {
+				return nil, &domain.ErrInvalidExecutionPlan{Reason_: "invalid preparation read limit journal"}
+			}
+			ctx.preparationLimit = journal.GetLimitExceeded()
 		default:
 			return nil, &domain.ErrInvalidExecutionPlan{Reason_: "unknown preparation journal outcome"}
 		}

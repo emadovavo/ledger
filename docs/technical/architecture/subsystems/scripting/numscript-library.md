@@ -214,18 +214,8 @@ Numscript content is a Pebble-backed projection, and the FSM apply path must nev
 
 1. **Admission does not rewrite the reference.** The `"latest"` (or exact) selector is carried into the `raftcmdpb.Order` verbatim so the audited command matches what the client sent. Admission's only job is to *plan* the reads the FSM will make.
 2. **Admission declares the coverage the FSM needs.** For a `"latest"` reference it declares the per-name latest-pointer key (`SubAttrNumscriptVersion`) and, having discovered the current greatest semver, the corresponding content key (`SubAttrNumscriptContent`). The greatest is computed as `max(intra-bulk overlay, persisted)` so a save earlier in the same bulk is visible. A save later in the bulk is not: the FSM applies it after the reference, so admission records the absence instead.
-3. **The FSM resolves at apply time.** `processCreateTransaction` reads the latest pointer through the gated `Scope`, then checks that the greatest version's content was actually preloaded:
-
-   ```go
-   greatest, _ := s.GetNumscriptLatestVersion(ledger, name)
-   if !s.IsCovered(dal.SubAttrNumscriptContent,
-       domain.NumscriptEntryKey{LedgerName: ledger, Name: name, Version: greatest}) {
-       return domain.ErrStaleProposal   // retryable
-   }
-   info, _ := s.ResolveNumscriptContent(ledger, name, greatest)
-   ```
-
-4. **Skew is handled by stale-retry.** If another proposal advanced the latest pointer between admission's read and this apply, the content the FSM now needs was never preloaded. `Scope.IsCovered` reports it without recording a coverage miss, since this is an expected race rather than an admission bug, and the order is rejected with `ErrStaleProposal` (`KindUnavailable`, retryable). Re-admission observes the new greatest and declares the right content key. This is the same class of backstop as `PredictedIndex`: a no-op on the happy path, a bounded retry on genuine cross-proposal races.
+3. **The FSM verifies the selector.** After idempotency and transaction-reference checks, it reads the latest pointer through the coverage gate and compares it with the journaled value before looking up content. An exact selector starts at the content lookup. Each lookup verifies its call and observation.
+4. **A changed pointer or content triggers re-admission.** A mismatch returns `STALE_INPUTS_RESOLUTION`. A matching call with missing coverage raises `COVERAGE_MISS`. A matching absent selector returns `NUMSCRIPT_NOT_FOUND` after verification of the full selector journal.
 
 ```
 POST /{ledger}/transactions  { scriptReference: { name: "payment", version: "latest" } }
@@ -242,8 +232,8 @@ Raft replication (all nodes)
     ▼
 FSM Apply: processCreateTransaction
     ├── GetNumscriptLatestVersion → greatest
-    ├── IsCovered(SubAttrNumscriptContent, {name, greatest})
-    │        └── miss → ErrStaleProposal (retry)
+    ├── verify journaled pointer observation
+    │        └── changed → STALE_INPUTS_RESOLUTION (retry)
     └── ResolveNumscriptContent(name, greatest) → content
     │
     ▼

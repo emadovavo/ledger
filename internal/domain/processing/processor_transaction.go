@@ -94,6 +94,9 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 	if ctx.PreparationOutcome == raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE {
 		return nil, domain.ErrPreloadUnavailable
 	}
+	if ctx.preparationLimit != nil {
+		return nil, domain.ExecutionPlanLimitVerdict(ctx.preparationLimit)
+	}
 
 	if !ctx.auditReplay && ctx.PreparationReads == nil &&
 		(order.GetNumscriptReference() != nil || (len(postings) == 0 && order.GetScript().GetPlain() != "")) {

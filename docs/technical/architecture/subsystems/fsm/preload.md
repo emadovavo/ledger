@@ -170,12 +170,22 @@ selector. `REPLAN` selects the failure path above.
 Admission records at most 16,384 reads in one scripted order and 524,288
 across the scripted orders in a batch. Each completed call takes 34 wire
 bytes, including framing. These limits count repeated calls to the same key.
-When the next call would exceed a limit, a keyed batch or a predicted
-reference skip carries a preparation gap so the FSM can honor the earlier
-verdicts. Other requests fail admission with `EXECUTION_PLAN_TOO_LARGE`.
-The proposal producer also rejects a serialized proposal over 64 MiB minus
-4 KiB before Raft submission, leaving space for the predicted index and
-transport envelopes. This final size limit applies before any FSM lookup.
+When the next call would exceed a limit, admission records
+`READ_LIMIT_EXCEEDED` with the size, limit, and unit. The FSM first checks
+idempotency, processes earlier orders, and evaluates the scripted order's
+ledger and transaction-reference prologue. If it reaches preparation, it
+returns `EXECUTION_PLAN_TOO_LARGE` for the batch, discards staged writes,
+and leaves the audit chain and the key untouched.
+
+The proposal producer limits the serialized payload to 64 MiB minus 4 KiB
+to leave room for the predicted index and transport envelopes. If a keyed
+batch exceeds this limit or the attribute-count limit, admission rebuilds
+once with its original business intent, only its idempotency preload, and an
+`ExecutionBatch.plan_limit_exceeded` marker. The FSM processes the key using
+the normal hash, expiry and conflict checks. A key miss returns
+`EXECUTION_PLAN_TOO_LARGE` before order processing, without audit or a frozen
+outcome. The reduced batch must also fit the transport envelope. An unkeyed
+oversized batch fails at admission.
 
 ## Layers 2 and 3 — resolution and loading (typed)
 

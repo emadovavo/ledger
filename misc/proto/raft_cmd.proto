@@ -72,8 +72,19 @@ message PreparationReadJournal {
     // Admission could not prepare the order. The FSM may replay or skip its
     // order, or reject it as retryable when it reaches the preparation gap.
     PRELOAD_UNAVAILABLE = 2;
+    // Admission hit a read budget. Apply returns the limit after the
+    // transaction prologue if neither replay nor a skip takes precedence.
+    READ_LIMIT_EXCEEDED = 3;
   }
   Outcome outcome = 2;
+  ExecutionPlanLimit limit_exceeded = 3;
+}
+
+message ExecutionPlanLimit {
+  int64 size = 1;
+  int64 limit = 2;
+  // Empty denotes the attribute-count limit.
+  string unit = 3;
 }
 
 // LedgerScopedOrder is the wrapper for every Order variant that targets a
@@ -413,6 +424,9 @@ message DeleteLedgerMetadataOrder {
 message ExecutionBatch {
   repeated Order orders = 1;
   repeated TechnicalUpdate technical_updates = 2;
+  // An oversized prepared batch carries its original orders and only the
+  // idempotency preload. A key miss returns this limit without running orders.
+  ExecutionPlanLimit plan_limit_exceeded = 3;
 }
 
 // SetClusterPolicyProposal updates operational state without business audit or logs.

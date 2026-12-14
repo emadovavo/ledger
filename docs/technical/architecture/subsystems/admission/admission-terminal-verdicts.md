@@ -65,7 +65,7 @@ is one the FSM does not evaluate when the branch is taken.
 
 **Forward.** Admission keeps the order in the proposal instead of refusing it,
 with whatever technical marker the FSM needs, so the FSM applies it in log
-order. Three forms exist:
+order. The form depends on where preparation stopped:
 
 - Plain forwarding: the order carries its declared coverage and the FSM reaches
   the verdict itself (metadata limits, a missing Numscript reference under
@@ -77,11 +77,17 @@ order. Three forms exist:
   `PRELOAD_UNAVAILABLE`.
 - Re-plan forwarding: a `REPLAN` preparation journal tells the FSM
   that admission's Numscript planning failed. The order carries the keys
-  planning read and the input checkpoints over their values. Past its own state-dependent
+  planning read and the journal of their observed values. Past its own state-dependent
   branch the FSM re-runs the same planning in place of execution. The same
   failure over the same values is the verdict, audited and frozen. Anything
   else is the retryable `STALE_INPUTS_RESOLUTION`, so a fresh request does not
   loop.
+- Limit forwarding: `READ_LIMIT_EXCEEDED` lets the FSM reach the scripted
+  order's preparation only after earlier orders, ledger checks and reference
+  checks. An oversized keyed batch that cannot carry its plan instead carries
+  `ExecutionBatch.plan_limit_exceeded` and only the key preload. The FSM checks
+  for replay or key conflict before returning the batch limit. Both limits
+  return uncommitted `EXECUTION_PLAN_TOO_LARGE` when reached.
 
 ## FSM order of checks
 

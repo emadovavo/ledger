@@ -245,11 +245,15 @@ over the order's coverage:
 | Makes a matching journaled call for an undeclared key | `COVERAGE_MISS`: coverage contract violation |
 | Succeeds | `STALE_INPUTS_RESOLUTION`: admission's failure no longer holds |
 
-Planning is a function of the script, its variables and the values it reads,
-so the same values give the failure admission observed, with the same reason
-and details. A read outside the declared keys can only follow a value that
-changed. It is probed with `Scope.IsCovered`, not fetched, so it records no
-coverage miss. A retry after a stale rejection re-admits against current state.
+Planning is a function of the script, its variables and the values it reads.
+Matching calls and values reproduce the failure admission observed. Apply
+checks each call before lookup, then lets the coverage gate authorize the
+lookup. A retry after a stale rejection re-admits against current state.
+
+An exhausted preparation budget forwards a terminal limit at that order's
+preparation step. A batch that grows beyond the serialized size limit on a
+retry keeps its original orders and preloads only the idempotency key.
+Both paths preserve the retained result. See the [preparation limits](../fsm/preload.md#ordered-preparation-reads).
 
 The marker is an internal Raft field that RC.6 voters ignore, and RC.6 voters
 fail a `PRELOAD_UNAVAILABLE` order before its reference check, so the change

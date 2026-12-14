@@ -500,7 +500,7 @@ func (a *Admission) recordPhaseOnExit(ctx context.Context, hist metric.Float64Hi
 func (a *Admission) Admit(ctx context.Context, req *servicepb.ApplyRequest) (*domain.ApplyResult, error) {
 	return a.admit(ctx, func(ctx context.Context, caller *commonpb.CallerSnapshot) (*preparedAdmission, error) {
 		return a.prepareExecutionBatch(ctx, caller, req)
-	}, a.proposeAdmission)
+	}, a.proposeExecutionBatch)
 }
 
 // AdmitClusterPolicy admits the leader's internal cluster-policy reconciliation
@@ -560,8 +560,46 @@ func (a *Admission) prepareExecutionBatch(ctx context.Context, caller *commonpb.
 	}
 
 	prepared.command, prepared.build, err = a.buildExecutionBatchPreload(ctx, caller, batch, batchOrders)
+	if failure, oversized := errors.AsType[*domain.ErrExecutionPlanTooLarge](err); oversized && batch.key != "" {
+		prepared.build, err = a.buildPlanLimitPreload(ctx, prepared.command, failure)
+	}
 
 	return prepared, err
+}
+
+// buildPlanLimitPreload keeps the original hashable intent and reloads only
+// the key. It is called before enqueueing, after the full plan's loaders have
+// been released. The FSM alone decides whether the key has a retained outcome.
+func (a *Admission) buildPlanLimitPreload(ctx context.Context, cmd *raftcmdpb.Proposal, failure *domain.ErrExecutionPlanTooLarge) (*plan.BuildResult, error) {
+	batch := cmd.GetBatch()
+	for _, order := range batch.GetOrders() {
+		order.Technical = nil
+	}
+	batch.PlanLimitExceeded = failure.ToProto()
+	needs := plan.NewCoverage()
+	needs.AddIdempotencyKey(cmd.GetIdempotency().GetKey())
+
+	return a.buildPreload(ctx, cmd, needs, nil)
+}
+
+func (a *Admission) proposeExecutionBatch(ctx context.Context, cmd *raftcmdpb.Proposal, build *plan.BuildResult) (*futures.Future[state.ApplyResult], func(), error) {
+	future, cleanup, err := a.proposeAdmission(ctx, cmd, build)
+	if !errors.Is(err, plan.ErrMarshalProposal) || cmd.GetIdempotency().GetKey() == "" || cmd.GetBatch().GetPlanLimitExceeded() != nil {
+		return future, cleanup, err
+	}
+	failure, oversized := errors.AsType[*domain.ErrExecutionPlanTooLarge](err)
+	if !oversized {
+		return future, cleanup, err
+	}
+
+	// The size check can fail on the original serialization or on a guarded
+	// cache-generation rebuild. Run released the old guard on both paths.
+	fallback, err := a.buildPlanLimitPreload(ctx, cmd, failure)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return a.proposeAdmission(ctx, cmd, fallback)
 }
 
 func (a *Admission) prepareClusterPolicy(ctx context.Context, caller *commonpb.CallerSnapshot, policy *commonpb.ClusterPolicy) (*preparedAdmission, error) {
@@ -1754,16 +1792,15 @@ func (a *Admission) markPreloadUnavailable(order *raftcmdpb.Order) bool {
 	return true
 }
 
-// handlePreparationReadLimit preserves the FSM's earlier verdicts when
-// admission cannot record another preparation read.
-func (a *Admission) handlePreparationReadLimit(order *raftcmdpb.Order, failure *domain.ErrExecutionPlanTooLarge, needsFSMVerdict bool) error {
-	if needsFSMVerdict {
-		a.markPreloadUnavailable(order)
-
-		return nil
+// markPreparationReadLimit preserves the order's prologue and any earlier
+// orders. Later orders only need preparation if this one can be skipped.
+func markPreparationReadLimit(order *raftcmdpb.Order, failure *domain.ErrExecutionPlanTooLarge) bool {
+	orderTechnical(order).PreparationReadJournal = &raftcmdpb.PreparationReadJournal{
+		Outcome:       raftcmdpb.PreparationReadJournal_READ_LIMIT_EXCEEDED,
+		LimitExceeded: failure.ToProto(),
 	}
 
-	return &domain.BusinessError{Err: failure}
+	return len(order.GetLedgerScoped().GetApply().GetSkippableReasons()) != 0
 }
 
 // describableCause returns the Describable a resolution failure wraps, so the
@@ -2107,8 +2144,8 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 
 			if err != nil {
 				if failure, oversized := errors.AsType[*domain.ErrExecutionPlanTooLarge](err); oversized {
-					if err := a.handlePreparationReadLimit(order, failure, hasIdempotencyKey || skip); err != nil {
-						return err
+					if !markPreparationReadLimit(order, failure) {
+						return nil
 					}
 
 					continue
@@ -2182,8 +2219,8 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 		)
 		if err != nil {
 			if failure, oversized := errors.AsType[*domain.ErrExecutionPlanTooLarge](err); oversized {
-				if err := a.handlePreparationReadLimit(order, failure, hasIdempotencyKey || skip); err != nil {
-					return err
+				if !markPreparationReadLimit(order, failure) {
+					return nil
 				}
 
 				continue
