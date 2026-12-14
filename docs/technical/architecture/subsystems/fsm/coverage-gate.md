@@ -122,9 +122,9 @@ A handler that expects a key to be undeclared because of a cross-proposal race
 asks `Scope.IsCovered` first and rejects the order itself, so no miss is
 recorded. The `latest` Numscript selector uses it when a concurrent save advanced
 the pointer. It answers like the gate but must never authorize a read.
-A gated read that finds a key its order's planning observed as absent fails
-with `STALE_INPUTS_RESOLUTION`, which `domain.StoreFailure` preserves; see
-[absence expectations](preload.md#absence-expectations).
+For journaled selectors, the order verifies the observation returned by the
+covered read and rejects stale observations before following them. See
+[ordered preparation reads](preload.md#ordered-preparation-reads).
 
 `INVALID_EXECUTION_PLAN` is a separate plan error. It is also uncommitted:
 an admission/FSM coverage contract violation is not a business rejection.

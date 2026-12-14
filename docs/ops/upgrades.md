@@ -924,16 +924,16 @@ apply; on a deleted ledger the earlier apply check returns `LEDGER_DELETED`.
 If a save commits between admission and apply, the request is rejected with a
 retryable `STALE_INPUTS_RESOLUTION`, without an audit entry.
 
-The proposal's execution plan carries the new internal field
-`AttributeCoverage.expected_absent_for_orders`, which binds the key admission observed as
-missing to the order's batch position, so the FSM does not execute a script
-admission did not plan. RC.6 voters ignore the field and would execute it, so
-this change depends on the [stopped RC.6 to RC.7 restart](#operator-required-stopped-restart):
-no RC.6 voter may apply an entry proposed by an RC.7 leader. Historical entries
-never carry the field and replay unchanged. The field is execution metadata
-carried only in the Raft entry: audit items keep the business order, and the
+RC.7 orders carry the selector reads through the missing key in
+`OrderTechnical.preparation_read_journal`, alongside coverage for those reads.
+Earlier development builds used `AttributeCoverage.expected_absent_for_orders`
+at tag 4. RC.7 removes that tag, leaving tags 1 through 3. Start on fresh
+volumes when moving from either RC.6 or a development build that used the
+removed tag. This follows the
+[stopped RC.6 to RC.7 restart](#operator-required-stopped-restart).
+The journal is Raft metadata. Audit items keep the business order, and the
 audit entry records the definitive failure. Refused orders have no business
-effects; snapshots, backups and restore need no migration. Service protocol revision 40 and the public wire are unchanged.
+effects to reconstruct on restore. Service protocol revision 40 and the public wire are unchanged.
 See [the replay contract](../technical/architecture/subsystems/admission/idempotency.md#replay-after-a-referenced-script-is-removed).
 
 A reference that resolves but whose script cannot be planned follows the same

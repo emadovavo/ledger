@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/infra/attributes"
 	"github.com/formancehq/ledger/v3/internal/infra/plan"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
@@ -463,7 +462,7 @@ func TestResolveScripts_IntraBatchNumscriptExactReference(t *testing.T) {
 		"the exact content key must be covered")
 
 	require.Equal(t, "1.0.0", createTxOf(batch[0]).GetNumscriptReference().GetVersion())
-	require.Empty(t, perOrder[0].Absent)
+	require.Nil(t, batch[0].GetTechnical().GetPreparationReadJournal())
 
 	// Same reference, no same-bulk save: nothing to resolve from either source.
 	bare := []*raftcmdpb.Order{referenceOrder(testLedgerName, "pay", "1.0.0")}
@@ -477,8 +476,7 @@ func TestResolveScripts_IntraBatchNumscriptExactReference(t *testing.T) {
 	require.True(t, needs.Has(dal.SubAttrNumscriptContent,
 		domain.NumscriptEntryKey{LedgerName: testLedgerName, Name: "pay", Version: "1.0.0"}.Bytes()))
 	require.False(t, needs.Has(dal.SubAttrVolume, destKey.Bytes()), "an unresolved script has no dependencies to plan")
-	require.Equal(t, []plan.AbsentKey{absentKey(dal.SubAttrNumscriptContent,
-		domain.NumscriptEntryKey{LedgerName: testLedgerName, Name: "pay", Version: "1.0.0"}.Bytes())}, perOrder[0].Absent)
+	require.Len(t, bare[0].GetTechnical().GetPreparationReadJournal().GetReads(), 1)
 	require.Equal(t, "1.0.0", createTxOf(bare[0]).GetNumscriptReference().GetVersion())
 }
 
@@ -496,12 +494,11 @@ func TestResolveScripts_ReferenceSeesOnlyEarlierSaves(t *testing.T) {
 		name      string
 		selector  string
 		saveFirst bool
-		absent    []plan.AbsentKey
 	}{
 		{name: "exact after save", selector: "1.0.0", saveFirst: true},
 		{name: "latest after save", selector: "latest", saveFirst: true},
-		{name: "exact before save", selector: "1.0.0", absent: []plan.AbsentKey{absentKey(dal.SubAttrNumscriptContent, contentKey)}},
-		{name: "latest before save", selector: "latest", absent: []plan.AbsentKey{absentKey(dal.SubAttrNumscriptVersion, pointerKey)}},
+		{name: "exact before save", selector: "1.0.0"},
+		{name: "latest before save", selector: "latest"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -518,7 +515,14 @@ func TestResolveScripts_ReferenceSeesOnlyEarlierSaves(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, admission.resolveScriptsAndEnrichNeeds(t.Context(), batch, overlay, needs, perOrder, false, false))
 
-			require.Equal(t, tc.absent, perOrder[refIdx].Absent)
+			require.Equal(t, tc.saveFirst || tc.selector != "latest", perOrder[refIdx].Has(dal.SubAttrNumscriptContent, contentKey))
+			require.Equal(t, tc.selector == "latest", perOrder[refIdx].Has(dal.SubAttrNumscriptVersion, pointerKey))
+			journal := batch[refIdx].GetTechnical().GetPreparationReadJournal()
+			if tc.saveFirst {
+				require.Nil(t, journal)
+			} else {
+				require.Len(t, journal.GetReads(), 1)
+			}
 			require.Equal(t, tc.saveFirst, needs.Has(dal.SubAttrVolume, destKey.Bytes()),
 				"only a reference after the save plans its content")
 		})
@@ -555,20 +559,18 @@ func TestResolveScripts_MissingNumscriptReferenceDeclaresFSMReads(t *testing.T) 
 				createTx := createTxOf(batch[0])
 				require.Equal(t, version, createTx.GetNumscriptReference().GetVersion())
 				require.Nil(t, createTx.GetScript())
-				want := absentKey(dal.SubAttrNumscriptContent, contentKey)
+				journal := domain.VerifyPreparationReads(batch[0].GetTechnical().GetPreparationReadJournal().GetReads())
+				var read domain.PreparationRead
 				if version == "latest" {
-					want = absentKey(dal.SubAttrNumscriptVersion, pointerKey)
+					read, err = journal.Begin(domain.PreparationReadNumscriptVersion, domain.NumscriptVersionKey{LedgerName: testLedgerName, Name: "missing"})
+				} else {
+					read, err = journal.Begin(domain.PreparationReadNumscriptContent, domain.NumscriptEntryKey{LedgerName: testLedgerName, Name: "missing", Version: version})
 				}
-				require.Equal(t, []plan.AbsentKey{want}, perOrder[0].Absent)
-				require.Empty(t, needs.Absent, "absences are bound to the order, not the aggregate")
+				require.NoError(t, err)
+				require.NoError(t, read.Observe("", false))
+				require.NoError(t, journal.Complete())
 				require.False(t, batch[0].GetTechnical().GetPreloadUnavailable())
 			})
 		}
 	}
-}
-
-func absentKey(attrCode byte, canonical []byte) plan.AbsentKey {
-	id, _ := attributes.MakeKey(canonical)
-
-	return plan.AbsentKey{AttrCode: attrCode, ID: id}
 }

@@ -54,8 +54,7 @@ type Context struct {
 	Scope Scope
 	// InputCheckpoints chain sorted batches of admission's new inputs.
 	InputCheckpoints [][]byte
-	// PreparationReads verifies this order's exact preparation reads when the
-	// proposal and the order both declare the journal format.
+	// PreparationReads verifies the order's selector miss or full preparation.
 	PreparationReads *domain.PreparationReadJournal
 
 	// RevertTargetDigest is the admission-derived digest of what the revert
@@ -318,7 +317,7 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 			return nil, domain.ErrPreloadUnavailable
 		}
 
-		orderScope, scopeErr := scopeFactory.NewOrderScope(i, order.GetTechnical().GetCoverageBits())
+		orderScope, scopeErr := scopeFactory.NewScope(order.GetTechnical().GetCoverageBits())
 		if scopeErr != nil {
 			// Invariant violation surfaced by the FSM: the execution plan
 			// shipped by admission is structurally inconsistent. Detected
@@ -600,7 +599,10 @@ func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Co
 	ctx.NumscriptPlanningFailed = order.GetTechnical().GetNumscriptPlanningFailed()
 	ctx.PreparationReads = nil
 	if journal := order.GetTechnical().GetPreparationReadJournal(); journal != nil && !ctx.auditReplay {
-		if !ctx.hasCapability(capabilities.PreparationReadJournal) ||
+		apply := order.GetLedgerScoped().GetApply()
+		hasReference := apply.GetCreateTransaction().GetNumscriptReference() != nil ||
+			apply.GetExecuteNumscript().GetNumscriptReference() != nil
+		if (!ctx.hasCapability(capabilities.PreparationReadJournal) && !hasReference) ||
 			!capabilities.Requires(capabilities.PreparationReadJournal, order) ||
 			ctx.PreloadUnavailable || ctx.NumscriptPlanningFailed ||
 			len(ctx.InputCheckpoints) != 0 {

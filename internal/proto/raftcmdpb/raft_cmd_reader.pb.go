@@ -7236,7 +7236,6 @@ type AttributeCoverageReader interface {
 	GetId() AttributeIDReader
 	GetAttrCode() uint32
 	GetValue() AttributeValueReader
-	GetExpectedAbsentForOrders() []uint32
 	Mutate() *AttributeCoverage
 }
 
@@ -7260,10 +7259,6 @@ func (r *attributeCoverageReadonly) GetValue() AttributeValueReader {
 		return nil
 	}
 	return v.AsReader()
-}
-
-func (r *attributeCoverageReadonly) GetExpectedAbsentForOrders() []uint32 {
-	return slices.Clone((*AttributeCoverage)(r).GetExpectedAbsentForOrders())
 }
 
 func (r *attributeCoverageReadonly) Mutate() *AttributeCoverage {

@@ -504,10 +504,6 @@ func (f constantCheckScopeFactory) NewScope(_ []byte) (processing.Scope, error) 
 	return f.scope, nil
 }
 
-func (f constantCheckScopeFactory) NewOrderScope(int, []byte) (processing.Scope, error) {
-	return f.scope, nil
-}
-
 func (f constantCheckScopeFactory) NewProposalScope() (processing.Scope, error) {
 	return f.scope, nil
 }

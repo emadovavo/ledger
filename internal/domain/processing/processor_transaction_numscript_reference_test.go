@@ -181,30 +181,6 @@ func TestProcessCreateTransaction_NumscriptReference_RejectsResolutionFailures(t
 			},
 		},
 		{
-			// The gate rejects content the order expected absent; the stale
-			// reason must survive the store-failure wrapping.
-			name:     "content expected absent but saved since",
-			selector: "1.2.3",
-			setup: func(mockStore *MockScope) {
-				mockStore.EXPECT().ResolveNumscriptContent(ledger, name, "1.2.3").Return(nil, domain.ErrStaleInputsResolution)
-			},
-			assert: func(t *testing.T, err domain.Describable) {
-				t.Helper()
-				require.Equal(t, domain.ErrReasonStaleInputsResolution, err.Reason(), "not relabelled as a storage failure")
-			},
-		},
-		{
-			name:     "latest pointer expected absent but saved since",
-			selector: "latest",
-			setup: func(mockStore *MockScope) {
-				mockStore.EXPECT().GetNumscriptLatestVersion(ledger, name).Return("", domain.ErrStaleInputsResolution)
-			},
-			assert: func(t *testing.T, err domain.Describable) {
-				t.Helper()
-				require.Equal(t, domain.ErrReasonStaleInputsResolution, err.Reason(), "not relabelled as a storage failure")
-			},
-		},
-		{
 			// Only the literal "latest" resolves through the latest pointer.
 			// Admission rejects an empty selector (NUMSCRIPT_INVALID_VERSION), so
 			// it cannot reach apply; setting no GetNumscriptLatestVersion

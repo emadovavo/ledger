@@ -118,6 +118,10 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 				return nil, err
 			}
 			if greatest == "" {
+				if err := ctx.PreparationReads.Complete(); err != nil {
+					return nil, err
+				}
+
 				return nil, &domain.ErrNumscriptNotFound{Name: name}
 			}
 
@@ -146,12 +150,17 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 			if err := read.Observe("", false); err != nil {
 				return nil, err
 			}
+			if err := ctx.PreparationReads.Complete(); err != nil {
+				return nil, err
+			}
 
 			return nil, &domain.ErrNumscriptNotFound{Name: name, Version: version}
 		}
-
 		if err := read.Observe(info.GetContent(), true); err != nil {
 			return nil, err
+		}
+		if ctx.PreparationReads != nil && !ctx.hasCapability(capabilities.PreparationReadJournal) {
+			return nil, &domain.ErrInvalidExecutionPlan{Reason_: "journaled execution requires the preparation journal capability"}
 		}
 		script = &commonpb.Script{
 			Plain: info.GetContent(),

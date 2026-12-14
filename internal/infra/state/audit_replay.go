@@ -41,10 +41,6 @@ func (f auditReplayScopeFactory) NewScope(_ []byte) (processing.Scope, error) {
 	return f.scope, nil
 }
 
-func (f auditReplayScopeFactory) NewOrderScope(int, []byte) (processing.Scope, error) {
-	return f.scope, nil
-}
-
 func (f auditReplayScopeFactory) NewProposalScope() (processing.Scope, error) {
 	return f.scope, nil
 }

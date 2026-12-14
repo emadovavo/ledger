@@ -104,17 +104,11 @@ func newGatedAccessor[K accessorKey, V any, R any](inner processing.Accessor[K, 
 
 func (a *gatedAccessor[K, V, R]) Get(key K) (R, error) {
 	var zero R
-	expectAbsent, err := a.g.gate(a.sub, key)
-	if err != nil {
+	if err := a.g.CheckCoverage(a.sub, key); err != nil {
 		return zero, err
 	}
 
-	value, err := a.Accessor.Get(key)
-	if expectAbsent && err == nil {
-		return zero, domain.ErrStaleInputsResolution
-	}
-
-	return value, err
+	return a.Accessor.Get(key)
 }
 
 func (a *gatedAccessor[K, V, R]) Delete(key K) error {

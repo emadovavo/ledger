@@ -160,10 +160,10 @@ A reference admission cannot resolve is not refused here. The library is
 mutable replicated state: deleting a ledger purges it. Admission forwards the
 order with the reads the FSM resolution makes: the exact content key, or the
 latest pointer and the content key of any greatest version it observed. It
-plans no dependencies and records the missing key in the order's
-`plan.Coverage` with `ExpectAbsent`. Admission binds those keys to the order's
-batch position in `AttributeCoverage.expected_absent_for_orders`, so a script saved before
-apply is rejected as stale rather than executed. `processCreateTransaction` then returns
+plans no dependencies and journals the selector reads through the final
+absence. A script saved before apply makes the journal stale before execution.
+The FSM verifies the journal after the ledger and transaction-reference
+checks. If it confirms the absence, the FSM returns
 `NUMSCRIPT_NOT_FOUND` after idempotency lookup, so a fresh refusal is audited
 and a retained outcome replays. See
 [the replay contract](idempotency.md#replay-after-a-referenced-script-is-removed).

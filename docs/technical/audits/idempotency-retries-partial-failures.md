@@ -172,14 +172,11 @@ rejection with no audit entry, frozen key or coverage miss, and that its retry
 commits. Save the missing version with content the request cannot plan and
 prove that the key that froze `NUMSCRIPT_NOT_FOUND` replays it for both
 selectors, and that a fresh key gets the planning failure from the FSM,
-audited and frozen. Freeze the first order's refusal of a keyed two-order batch
-while the second order's inline script stops on a missing metadata value, set
-the value, and prove that the key replays the refusal when the script now
-reaches a scaling source or a compile failure. Prove that a fresh keyed request
-with that script is refused at apply, audited and frozen, and that the same
-failure with no read before it is refused at admission. The `AttributeCoverage.expected_absent_for_orders` list binding the missing key
-to its order relies on the stopped RC.6 to RC.7 restart. It is Raft-only execution metadata: audit items
-keep the business order and the audit entry records the definitive failure.
+audited and frozen. The selector journal binds the final absence to the order
+before and after preparation journal capability activation. A changed
+observation or malformed trace leaves the key free. RC.7 starts on fresh
+storage. The journal is Raft metadata. Audit items keep the business order and
+the audit entry records the definitive failure.
 Refused orders have no business effects, so restore reconstruction is unchanged.
 See [the admission contract](../architecture/subsystems/admission/idempotency.md#replay-after-a-referenced-script-is-removed).
 

@@ -105,6 +105,10 @@ journal still hits the coverage gate when coverage omits its next key.
 Replay old entries after activation and check that retries and reference
 skips complete before any journal read. Check malformed journal entries and
 that an early business verdict does not require the journal to be consumed.
+Before capability activation, an unresolved selector must still carry a
+journal. Verify that apply consumes it through the final absence before
+auditing a refusal. In one batch, a skipped unresolved selector before a save
+and a later reference after the save must each see the correct library state.
 
 Idempotency coverage uses its documented dedicated channel rather than an
 attribute slot. Non-cache committed state can have another scoped contract; do

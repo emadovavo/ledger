@@ -307,7 +307,9 @@ type OrderTechnical struct {
 	NumscriptPlanningFailed bool `protobuf:"varint,5,opt,name=numscript_planning_failed,json=numscriptPlanningFailed,proto3" json:"numscript_planning_failed,omitempty"`
 	// Exact logical reads of the successful preparation path, in call order.
 	// Presence (including an empty journal) selects ordered verification on an
-	// order carrying the PreparationReadJournal proposal capability.
+	// order carrying the PreparationReadJournal proposal capability. A library
+	// reference that resolved as missing carries its selector reads even
+	// without the capability.
 	PreparationReadJournal *PreparationReadJournal `protobuf:"bytes,6,opt,name=preparation_read_journal,json=preparationReadJournal,proto3" json:"preparation_read_journal,omitempty"`
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
@@ -6061,15 +6063,9 @@ type AttributeCoverage struct {
 	Id       *AttributeID           `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	AttrCode uint32                 `protobuf:"varint,2,opt,name=attr_code,json=attrCode,proto3" json:"attr_code,omitempty"`
 	// Optional seed: nil = coverage-only; non-nil = seed into the FSM cache.
-	Value *AttributeValue `protobuf:"bytes,3,opt,name=value,proto3" json:"value,omitempty"`
-	// Batch positions, strictly increasing, of the orders whose planning
-	// observed this key as absent. Each one covers the key. The FSM rejects
-	// such an order with ERROR_REASON_STALE_INPUTS_RESOLUTION (retryable) if
-	// the key is present when the order reads it, since admission planned
-	// nothing that depends on its value.
-	ExpectedAbsentForOrders []uint32 `protobuf:"varint,4,rep,packed,name=expected_absent_for_orders,json=expectedAbsentForOrders,proto3" json:"expected_absent_for_orders,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	Value         *AttributeValue `protobuf:"bytes,3,opt,name=value,proto3" json:"value,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AttributeCoverage) Reset() {
@@ -6119,13 +6115,6 @@ func (x *AttributeCoverage) GetAttrCode() uint32 {
 func (x *AttributeCoverage) GetValue() *AttributeValue {
 	if x != nil {
 		return x.Value
-	}
-	return nil
-}
-
-func (x *AttributeCoverage) GetExpectedAbsentForOrders() []uint32 {
-	if x != nil {
-		return x.ExpectedAbsentForOrders
 	}
 	return nil
 }
@@ -6989,12 +6978,11 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\n" +
 	"attributes\x18\x03 \x03(\v2\x17.raft.AttributeCoverageR\n" +
 	"attributes\x12E\n" +
-	"\x10idempotency_keys\x18\x04 \x03(\v2\x1a.raft.ReloadIdempotencyKeyR\x0fidempotencyKeys\"\xbc\x01\n" +
+	"\x10idempotency_keys\x18\x04 \x03(\v2\x1a.raft.ReloadIdempotencyKeyR\x0fidempotencyKeys\"\x7f\n" +
 	"\x11AttributeCoverage\x12!\n" +
 	"\x02id\x18\x01 \x01(\v2\x11.raft.AttributeIDR\x02id\x12\x1b\n" +
 	"\tattr_code\x18\x02 \x01(\rR\battrCode\x12*\n" +
-	"\x05value\x18\x03 \x01(\v2\x14.raft.AttributeValueR\x05value\x12;\n" +
-	"\x1aexpected_absent_for_orders\x18\x04 \x03(\rR\x17expectedAbsentForOrders\"-\n" +
+	"\x05value\x18\x03 \x01(\v2\x14.raft.AttributeValueR\x05value\"-\n" +
 	"\x0eAttributeValue\x12\x1b\n" +
 	"\traw_value\x18\x01 \x01(\fR\brawValue\"[\n" +
 	"\x14ReloadIdempotencyKey\x12\x10\n" +

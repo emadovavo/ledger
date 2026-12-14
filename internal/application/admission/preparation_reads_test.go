@@ -1,7 +1,6 @@
 package admission
 
 import (
-	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -195,10 +194,7 @@ func TestPreparationReadJournalPreservesDeferredReferenceVerdicts(t *testing.T) 
 	require.ErrorAs(t, err, &missing)
 	absent := h.proposals[0]
 	require.Equal(t, []uint32{capability}, absent.GetRequiredCapabilities())
-	require.Nil(t, absent.GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal())
-	require.True(t, slices.ContainsFunc(absent.GetExecutionPlan().GetAttributes(), func(entry *raftcmdpb.AttributeCoverage) bool {
-		return slices.Equal(entry.GetExpectedAbsentForOrders(), []uint32{0})
-	}))
+	require.Len(t, absent.GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal().GetReads(), 1)
 
 	_, err = h.admission.Admit(ctx, numscriptReplayBatch("", numscriptReplaySaveContent("ns", "1.0.0",
 		"vars { account $dest }\nsend [USD/2 100] (source = @world destination = $dest)")))

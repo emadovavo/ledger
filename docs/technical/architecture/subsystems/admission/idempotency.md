@@ -152,12 +152,9 @@ retained outcome, so admission does not refuse a reference it cannot resolve.
 
 Admission forwards the business order unchanged, with the coverage the FSM
 resolution reads: the exact content key, or the latest pointer plus the content
-key of any greatest version admission observed. It plans no script dependencies,
-binds no input checkpoints and records the missing key, the exact
-content key or the `latest` pointer, as an absence expectation of the order
-(`AttributeCoverage.expected_absent_for_orders`).
-This is not `preload_unavailable`: a refusal is definitive, not a retryable
-preparation gap.
+key of any greatest version admission observed. It plans no script dependencies
+and records the selector reads through the final absence in the order's
+preparation journal. A matching absence produces a definitive refusal.
 
 At apply, the idempotency lookup runs first. A matching live key replays its
 outcome without an audit entry. Otherwise `processCreateTransaction` resolves the
@@ -169,16 +166,12 @@ new key on a deleted ledger is refused `LEDGER_DELETED`. Keyed and unkeyed
 requests take the same path; the cost is one ordinary proposal and failure audit.
 
 A save can commit between admission's read and apply, for example when it was
-proposed but not yet applied locally. The FSM then resolves the script, but
-admission planned none of its reads:
-
-the coverage gate finds the key the order expected absent present, and the
-FSM returns `STALE_INPUTS_RESOLUTION` before executing the script: for an exact
-selector on the content read, for `latest` on the pointer read, before any
-content read. The gate rejects the read without recording a coverage miss, so
-the unplanned script never executes. The rejection is retryable and leaves no
-audit entry or frozen outcome. A retry re-admits, resolves the saved script and
-plans it.
+proposed but not yet applied locally. The journal detects that a covered key
+has become present and returns `STALE_INPUTS_RESOLUTION` before script execution.
+For an exact selector this happens at the content read. For a previously absent
+`latest` pointer it happens before any content read. The rejection is retryable
+and leaves no coverage miss, audit entry or frozen outcome. A retry re-admits,
+resolves the saved script and plans it.
 
 A reference that resolves can still fail planning, for example when the
 request passes no value for a variable the script declares. Under an
