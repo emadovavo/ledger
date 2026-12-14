@@ -1547,13 +1547,13 @@ func extractLedgerScopedNeeds(p *plan.Coverage, ls *raftcmdpb.LedgerScopedOrder,
 			// sidecar (the order itself carries only caller intent).
 			//
 			// When the target was observed absent there is nothing to declare.
-			// That observation is bound into the order's revert_target_digest,
+			// That observation is bound into the order's preparation_read_journal,
 			// so if apply finds the transaction after all it rejects the order
 			// before reading an undeclared volume instead of tripping the
 			// coverage gate.
 			// No state test: the loop declares one need per stored posting, and
 			// only a present observation ever carries any, so unobserved and
-			// absent both fall through declaring nothing. bindRevertTargetDigest
+			// absent both fall through declaring nothing. bindRevertTargetRead
 			// refuses the unobserved case before the order can reach Raft.
 			observation := overlay.revertTarget(ledgerName, applyData.RevertTransaction)
 			for _, posting := range observation.postings {
@@ -2350,7 +2350,7 @@ func (a *Admission) applyRequestToOrder(ctx context.Context, order *raftcmdpb.Or
 	// coverage gate; a mismatch means admission declared coverage against a
 	// view apply does not share, and the order is rejected before it can
 	// read an undeclared volume.
-	if err := bindRevertTargetDigest(order, apply.GetLedger(), applyOrder, overlay); err != nil {
+	if err := bindRevertTargetRead(order, apply.GetLedger(), applyOrder, overlay); err != nil {
 		return err
 	}
 

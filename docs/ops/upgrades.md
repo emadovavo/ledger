@@ -329,8 +329,8 @@ as fatal. Deferred planning failures use the journal to verify their reads befor
 Schema 4 requires the fresh-storage cutover for RC.7. Stop
 every RC.6 voter, retain its data and WAL volumes only for rollback, and start
 RC.7 on separate empty volumes. RC.7 removes the Numscript aggregate input
-hash and input checkpoints. The remaining `OrderTechnical` fields use tags 1
-through 5. Earlier RC.7
+hash, input checkpoints, and standalone revert digest. The remaining
+`OrderTechnical` fields use tags 1 through 4. Earlier RC.7
 development builds with the previous layout also need separate empty data
 and WAL directories when moving to this layout. The same applies to development
 clusters that activated the experimental preparation journal capability.

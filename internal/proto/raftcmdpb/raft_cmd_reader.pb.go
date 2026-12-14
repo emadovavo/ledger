@@ -123,7 +123,6 @@ func NewOrderListReader(s []*Order) OrderListReader { return orderListReadonly(s
 type OrderTechnicalReader interface {
 	GetCoverageBits() []byte
 	GetPreloadUnavailable() bool
-	GetRevertTargetDigest() []byte
 	GetNumscriptPlanningFailed() bool
 	GetPreparationReadJournal() PreparationReadJournalReader
 	Mutate() *OrderTechnical
@@ -137,10 +136,6 @@ func (r *orderTechnicalReadonly) GetCoverageBits() []byte {
 
 func (r *orderTechnicalReadonly) GetPreloadUnavailable() bool {
 	return (*OrderTechnical)(r).GetPreloadUnavailable()
-}
-
-func (r *orderTechnicalReadonly) GetRevertTargetDigest() []byte {
-	return bytes.Clone((*OrderTechnical)(r).GetRevertTargetDigest())
 }
 
 func (r *orderTechnicalReadonly) GetNumscriptPlanningFailed() bool {

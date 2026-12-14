@@ -936,9 +936,9 @@ func TestRequestToOrder_RevertTransaction(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, order.GetLedgerScoped().GetApply().GetRevertTransaction())
 
-		require.Equal(t, domain.RevertTargetDigest(nil, false), order.GetTechnical().GetRevertTargetDigest(),
+		require.Equal(t, domain.RevertPreparationReads(domain.TransactionKey{LedgerName: testLedgerName, ID: 42}, nil, false), order.GetTechnical().GetPreparationReadJournal().GetReads(),
 			"an absent target must be bound as absent, not left empty")
-		require.NotEmpty(t, order.GetTechnical().GetRevertTargetDigest(),
+		require.NotEmpty(t, order.GetTechnical().GetPreparationReadJournal().GetReads(),
 			"an empty digest disables the apply-time check entirely")
 	})
 
@@ -969,7 +969,7 @@ func TestRequestToOrder_RevertTransaction(t *testing.T) {
 
 		order, err := admission.requestToOrder(t.Context(), request, nil, newBulkOverlay())
 		require.NoError(t, err)
-		require.Empty(t, order.GetTechnical().GetRevertTargetDigest())
+		require.Empty(t, order.GetTechnical().GetPreparationReadJournal().GetReads())
 	})
 
 	t.Run("rejects a revert order whose target observation was never recorded", func(t *testing.T) {
@@ -986,11 +986,11 @@ func TestRequestToOrder_RevertTransaction(t *testing.T) {
 			},
 		}
 
-		err := bindRevertTargetDigest(order, testLedgerName, applyOrder, newBulkOverlay())
+		err := bindRevertTargetRead(order, testLedgerName, applyOrder, newBulkOverlay())
 
 		require.ErrorContains(t, err, "invariant:")
-		require.ErrorContains(t, err, "revert order reached digest binding without a recorded target observation")
-		require.Empty(t, order.GetTechnical().GetRevertTargetDigest(),
+		require.ErrorContains(t, err, "revert order reached journal binding without a recorded target observation")
+		require.Empty(t, order.GetTechnical().GetPreparationReadJournal().GetReads(),
 			"the order must be rejected, not stamped with a digest for a lookup that never happened")
 	})
 }

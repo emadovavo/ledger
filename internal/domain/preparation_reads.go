@@ -14,6 +14,7 @@ const (
 	PreparationReadMetadata
 	PreparationReadNumscriptVersion
 	PreparationReadNumscriptContent
+	PreparationReadRevertTarget
 )
 
 const preparationFingerprintSize = 16

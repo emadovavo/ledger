@@ -240,7 +240,7 @@ is an inconsistency surfaced loudly (invariant #7), not a routine not-found —
 that case is caught earlier by the `txID >= NextTransactionId` boundary check.
 
 The one piece of that observation that does ride the wire is technical:
-`OrderTechnical.revert_target_digest`, a digest of what admission saw. Admission
+`OrderTechnical.preparation_read_journal` with the target transaction read. Admission
 reads the target with no read barrier, so a target committed but not yet applied
 on the admitting node reads as absent and the order declares no volume coverage
 for it. The FSM re-derives the digest from the postings it reads and rejects a

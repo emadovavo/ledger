@@ -138,7 +138,7 @@ observation into the proposal, the handler re-derives it from a key it is
 reads — not that the gate catches it afterwards. Reaching the gate for this cause
 is itself the finding, because the gate's documented meaning is an admission bug.
 
-Check the ordering for a revert's always-declared target and for all journaled
+Check the ordering for a revert's always-declared, journaled target and for all journaled
 Numscript reads. A changed value must be retryable. For successful preparation,
 a matching journal entry cannot authorize an undeclared lookup. Exercise
 repeated and batched reads, a successful second admission, and deferred

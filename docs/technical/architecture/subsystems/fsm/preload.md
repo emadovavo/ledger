@@ -94,14 +94,16 @@ There is **no central proposal-type → `Coverage` registry**. Such a registry w
 
 Most declarations come from the request itself, so they are correct by construction: a posting-based create names its own accounts. Some do not. A revert's volume keys are only knowable from the *stored* target transaction, so the producer declares them from an **observation** of state rather than from request data.
 
-An observation can be wrong by the time apply runs. Admission reads the local store with no read barrier, so a target that is committed but not yet applied on that node reads as absent and the order declares nothing, while apply reads the real postings and touches undeclared volumes. The producer must therefore bind what it observed — for reverts, `OrderTechnical.revert_target_digest` — and the apply path must re-derive it from state it is *already* authorized to read and reject a mismatch before performing the dependent reads.
+An observation can be wrong by the time apply runs. Admission reads the local store with no read barrier, so a target that is committed but not yet applied on that node reads as absent and the order declares nothing, while apply reads the real postings and touches undeclared volumes. The producer must therefore bind what it observed — for reverts, the revert target read in `OrderTechnical.preparation_read_journal` — and the apply path must re-derive it from state it is *already* authorized to read and reject a mismatch before performing the dependent reads.
 
 Re-deriving from an already-declared key is what keeps this from widening the read horizon: a revert's `TransactionState` is declared unconditionally by `addTransactionTargetNeeds`, so the comparison needs no new coverage and always runs before the volume reads.
 
 Numscript orders bind each read in the [preparation journal](#ordered-preparation-reads).
 Apply checks the key against the next call and compares its value before the
 resolver follows it. A changed value is retryable. A matching read still
-requires its declared coverage.
+requires its declared coverage. Revert verification binds the target ID and
+ordered postings before any volume read. Audit replay derives the postings
+from replayed business state.
 
 That is a different thing from the `attrCode` → resolver registry described in the next section, which **is** central. Conflating the two is what made the older wording confusing:
 

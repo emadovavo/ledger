@@ -118,6 +118,7 @@ func TestAuditReplayRevertPostingOrderFromProposalCapability(t *testing.T) {
 				logs, err := replayer.Replay(entry.GetTimestamp(), orders, entry.GetRequiredCapabilities()...)
 				require.NoError(t, err)
 				if sequence == 2 {
+					require.Nil(t, orders[0].GetTechnical())
 					require.Equal(t, proposal.GetRequiredCapabilities(), entry.GetRequiredCapabilities())
 					got := logs[0].GetPayload().GetApply().GetLog().GetData().GetRevertedTransaction().GetRevertTransaction().GetPostings()
 					require.Equal(t, tc.expectedPostings, got)

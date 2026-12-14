@@ -55,13 +55,6 @@ type Context struct {
 	// PreparationReads verifies the order's selector miss or full preparation.
 	PreparationReads *domain.PreparationReadJournal
 
-	// RevertTargetDigest is the admission-derived digest of what the revert
-	// target looked like when admission declared THIS order's volume coverage
-	// (from OrderTechnical). It lives on the parent
-	// Order, so the dispatcher stages it here for processRevertTransaction.
-	// Empty for every non-revert order.
-	RevertTargetDigest []byte
-
 	// PreloadUnavailable is set when admission forwarded THIS order without
 	// planning its script (from OrderTechnical). Nothing past the order's
 	// transaction reference check is covered.
@@ -529,12 +522,6 @@ func HashOrders(orders []*raftcmdpb.Order) []byte {
 //   - preparation_read_journal: ordered admission-time read evidence used
 //     by new orders to detect a change before the next dependent query.
 //   - preload_unavailable: an admission-forwarding marker, never logical identity.
-//   - revert_target_digest: what admission observed of the revert target when it
-//     derived that order's volume coverage. The same revert re-admitted against a
-//     node that has since applied the target binds a different digest, so hashing
-//     it would turn a legitimate replay into an IDEMPOTENCY_KEY_CONFLICT. It is a
-//     staleness binding, not logical identity — the caller's intent is the
-//     transaction id, which lives on the business payload.
 //
 // out is marshalled into buf[:0] (grown as needed) and returned; reuse it as buf
 // on the next call to amortize allocations. Pass nil to allocate a fresh slice
@@ -591,7 +578,6 @@ func (p *RequestProcessor) ProcessOrder(order *raftcmdpb.Order, s Scope) (*commo
 // handlers; system-scoped handlers don't receive it.
 func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Context) (*commonpb.LogPayload, domain.Describable) {
 	ctx.Scope = s
-	ctx.RevertTargetDigest = order.GetTechnical().GetRevertTargetDigest()
 	ctx.PreloadUnavailable = order.GetTechnical().GetPreloadUnavailable()
 	ctx.NumscriptPlanningFailed = order.GetTechnical().GetNumscriptPlanningFailed()
 	ctx.PreparationReads = nil
@@ -602,7 +588,7 @@ func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Co
 		scripted := create.GetNumscriptReference() != nil ||
 			(len(create.GetPostings()) == 0 && create.GetScript().GetPlain() != "") ||
 			execute.GetNumscriptReference() != nil || execute.GetScript().GetPlain() != ""
-		if !scripted || ctx.PreloadUnavailable {
+		if (!scripted && apply.GetRevertTransaction() == nil) || ctx.PreloadUnavailable {
 			return nil, &domain.ErrInvalidExecutionPlan{Reason_: "preparation journal has an incompatible order"}
 		}
 		if ctx.NumscriptPlanningFailed {

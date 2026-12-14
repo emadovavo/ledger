@@ -272,20 +272,6 @@ type OrderTechnical struct {
 	// order when the reference exists. See EN-1406. Generic on purpose: any
 	// future "preload could not be built" cause reuses this flag.
 	PreloadUnavailable bool `protobuf:"varint,2,opt,name=preload_unavailable,json=preloadUnavailable,proto3" json:"preload_unavailable,omitempty"`
-	// revert_target_digest binds what admission observed of a revert's target
-	// transaction when it derived that order's volume coverage. Admission reads
-	// the target's postings from the local store with no read barrier, so a
-	// target that is committed but not yet applied locally reads as absent and no
-	// volume key is declared — apply then reads volumes the plan never declared
-	// and the coverage gate rejects a legitimate revert. The FSM re-derives this
-	// digest from the transaction state it already reads through the gate and
-	// rejects a mismatch before it can touch a volume — with
-	// ERROR_REASON_STALE_INPUTS_RESOLUTION (retryable) when the target predates
-	// the batch, ERROR_REASON_REVERT_TARGET_CREATED_IN_BATCH (permanent) when the
-	// batch creates it. The comparison runs after the handler's existing target
-	// checks, so a target that is unknown or already reverted keeps returning
-	// those reasons. Empty for every non-revert order.
-	RevertTargetDigest []byte `protobuf:"bytes,3,opt,name=revert_target_digest,json=revertTargetDigest,proto3" json:"revert_target_digest,omitempty"`
 	// numscript_planning_failed marks a CreateTransaction or ExecuteNumscript
 	// whose Numscript planning failed at admission and whose failure the FSM
 	// decides: an order the FSM can skip before it reaches the script (a
@@ -297,10 +283,10 @@ type OrderTechnical struct {
 	// place of execution: the same failure over the same inputs is the order's
 	// outcome, anything else is ERROR_REASON_STALE_INPUTS_RESOLUTION
 	// (retryable).
-	NumscriptPlanningFailed bool `protobuf:"varint,4,opt,name=numscript_planning_failed,json=numscriptPlanningFailed,proto3" json:"numscript_planning_failed,omitempty"`
+	NumscriptPlanningFailed bool `protobuf:"varint,3,opt,name=numscript_planning_failed,json=numscriptPlanningFailed,proto3" json:"numscript_planning_failed,omitempty"`
 	// Exact logical reads in call order. Successful preparation can have zero
 	// reads. A failed preparation binds the reads that completed before failure.
-	PreparationReadJournal *PreparationReadJournal `protobuf:"bytes,5,opt,name=preparation_read_journal,json=preparationReadJournal,proto3" json:"preparation_read_journal,omitempty"`
+	PreparationReadJournal *PreparationReadJournal `protobuf:"bytes,4,opt,name=preparation_read_journal,json=preparationReadJournal,proto3" json:"preparation_read_journal,omitempty"`
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
 }
@@ -347,13 +333,6 @@ func (x *OrderTechnical) GetPreloadUnavailable() bool {
 		return x.PreloadUnavailable
 	}
 	return false
-}
-
-func (x *OrderTechnical) GetRevertTargetDigest() []byte {
-	if x != nil {
-		return x.RevertTargetDigest
-	}
-	return nil
 }
 
 func (x *OrderTechnical) GetNumscriptPlanningFailed() bool {
@@ -6519,13 +6498,12 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\rledger_scoped\x18\x01 \x01(\v2\x17.raft.LedgerScopedOrderH\x00R\fledgerScoped\x12>\n" +
 	"\rsystem_scoped\x18\x02 \x01(\v2\x17.raft.SystemScopedOrderH\x00R\fsystemScoped\x122\n" +
 	"\ttechnical\x18\x03 \x01(\v2\x14.raft.OrderTechnicalR\ttechnicalB\x06\n" +
-	"\x04type\"\xac\x02\n" +
+	"\x04type\"\xfa\x01\n" +
 	"\x0eOrderTechnical\x12#\n" +
 	"\rcoverage_bits\x18\x01 \x01(\fR\fcoverageBits\x12/\n" +
-	"\x13preload_unavailable\x18\x02 \x01(\bR\x12preloadUnavailable\x120\n" +
-	"\x14revert_target_digest\x18\x03 \x01(\fR\x12revertTargetDigest\x12:\n" +
-	"\x19numscript_planning_failed\x18\x04 \x01(\bR\x17numscriptPlanningFailed\x12V\n" +
-	"\x18preparation_read_journal\x18\x05 \x01(\v2\x1c.raft.PreparationReadJournalR\x16preparationReadJournal\".\n" +
+	"\x13preload_unavailable\x18\x02 \x01(\bR\x12preloadUnavailable\x12:\n" +
+	"\x19numscript_planning_failed\x18\x03 \x01(\bR\x17numscriptPlanningFailed\x12V\n" +
+	"\x18preparation_read_journal\x18\x04 \x01(\v2\x1c.raft.PreparationReadJournalR\x16preparationReadJournal\".\n" +
 	"\x16PreparationReadJournal\x12\x14\n" +
 	"\x05reads\x18\x01 \x03(\fR\x05reads\"\xda\x06\n" +
 	"\x11LedgerScopedOrder\x12\x16\n" +

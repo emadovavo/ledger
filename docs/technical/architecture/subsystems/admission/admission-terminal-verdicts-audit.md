@@ -67,7 +67,7 @@ the leader.
 | A19 | `admission.go:2580-2583` | `SCRIPT_AND_REFERENCE_CONFLICT` | Request bytes | No | Q |
 | A20 | `admission.go:2647-2650` → `2763-2765` | `TRANSACTION_TARGET_MISSING` (id 0) | Request bytes | No | Q |
 | A21 | `admission.go:2665-2668` | Revert-target read failure. An absent target is forwarded, not refused | Storage I/O | Delayed | N |
-| A22 | `admission.go:2257-2259` | Revert digest binding without an observation | Invariant failure, unreachable | No | N |
+| A22 | `admission.go:2257-2259` | Revert journal binding without an observation | Invariant failure, unreachable | No | N |
 | A23 | `admission.go:2753-2755` | `CHECKPOINT_ORDER_NOT_LAST` | Request bytes | No | Q |
 | A24 | `admission.go:1910-1918` | `predictOrderSkip` read failure. Keyed: forwarded with `preload_unavailable`. Unkeyed: `DEPENDENCY_DISCOVERY_FAILED` reported as `KindValidation` | Storage I/O | Keyed: no | D (unkeyed I/O reported as a terminal validation error) |
 | A25 | `admission.go:2038-2041` → `2713-2714`, `2733-2734` | `NUMSCRIPT_NOT_FOUND` for `latest` or an exact version | Committed Numscript library | Yes: library purged by ledger deletion | F (fixed by [#2508](https://github.com/formancehq/ledger/pull/2508)) |
