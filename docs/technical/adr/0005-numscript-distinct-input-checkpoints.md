@@ -1,10 +1,9 @@
 # 0005 — Bind Numscript dependencies with distinct-input XXH3 checkpoints
 
-**Status:** Accepted for the v3.0 RC line (2026-12-09), with the mandatory RC.6-to-RC.7 stopped-upgrade boundary and the collision risk below.
-
-RC.7 uses the [ordered preparation journal](../architecture/subsystems/fsm/preload.md#ordered-preparation-reads)
-for successful preparation and unresolved library selectors. The checkpoint
-format below remains in use for deferred planning failures.
+**Status:** Superseded before RC.7 by the
+[ordered preparation journal](../architecture/subsystems/fsm/preload.md#ordered-preparation-reads).
+This ADR records the earlier design and measurements. RC.7 does not emit or
+read `input_checkpoints`. The stopped fresh-storage cutover still applies.
 
 ## Context and requirement
 

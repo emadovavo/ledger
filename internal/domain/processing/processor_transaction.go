@@ -189,7 +189,7 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 	}
 
 	if ctx.NumscriptPlanningFailed {
-		return nil, replanFailedScript(s, ctx.NumscriptCache, ledger, force, script, ctx.InputCheckpoints)
+		return nil, replanFailedScript(s, ctx.NumscriptCache, ledger, force, script, ctx.PreparationReads)
 	}
 
 	// Produce postings (handles balance checks and buffer updates)
@@ -200,7 +200,6 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 			cache:            ctx.NumscriptCache,
 			ledgerName:       ledger,
 			assetCache:       ctx.AssetCache,
-			inputCheckpoints: ctx.InputCheckpoints,
 			preparationReads: ctx.PreparationReads,
 		}
 		result, err = producer.produceExecution(s, ledger, force, script)

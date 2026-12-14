@@ -191,36 +191,22 @@ func (p *parsedScript) compiles(vars map[string]string) bool {
 }
 
 // scriptStore serves the ledger's balances and account metadata to the
-// interpreter the way the server's numscript.Store serves its ValueSource:
-// balance = input - output per (account, asset, color), every balance
-// 2^256 under force, scope-qualified reads refused. readAttempted mirrors
-// CheckpointStore.MutableReadAttempted, and inputs the values CheckpointStore
-// binds: every balance returned and every metadata key asked for.
+// interpreter through the same logical reads as the server. Inputs records
+// the ordered observations, including repeated calls.
 type scriptStore struct {
 	s             *LedgerState
 	deltas        admissionDeltas
 	force         bool
 	readAttempted bool
-	inputs        map[string]string
+	inputs        strings.Builder
 }
 
 func (st *scriptStore) record(key, value string) {
-	if st.inputs == nil {
-		st.inputs = map[string]string{}
-	}
-
-	st.inputs[key] = value
+	fmt.Fprintf(&st.inputs, "%q=%q;", key, value)
 }
 
-// digest identifies the values read so far, as the server's input checkpoints
-// do.
 func (st *scriptStore) digest() string {
-	var b strings.Builder
-	for _, key := range slices.Sorted(maps.Keys(st.inputs)) {
-		fmt.Fprintf(&b, "%q=%q;", key, st.inputs[key])
-	}
-
-	return b.String()
+	return st.inputs.String()
 }
 
 // admissionDeltas is the net balance change the batch's earlier orders leave on
@@ -269,7 +255,9 @@ func (st *scriptStore) GetBalances(_ context.Context, q numscript.BalanceQuery) 
 			}
 		}
 
-		st.record("balance\x00"+item.Account+"\x00"+item.Asset+"\x00"+item.Color, balance.String())
+		if !st.force {
+			st.record("balance\x00"+item.Account+"\x00"+item.Asset+"\x00"+item.Color, balance.String())
+		}
 
 		out = append(out, numscript.BalanceRow{
 			Account: item.Account,
@@ -475,17 +463,12 @@ func (s *LedgerState) planScript(ct *servicepb.CreateTransactionPayload, ov *sav
 
 // replan is the FSM's verdict on an order admission forwarded with a planning
 // failure, once its reference check passed (replanFailedScript): the same
-// failure over the same inputs, or a retryable stale rejection. The order
-// covers only the version admission resolved, so a "latest" that advanced
-// since is a stale proposal before any re-planning.
+// failure over the same observations, or a retryable stale rejection. A
+// changed library selector is stale before any re-planning.
 func (s *LedgerState) replan(ct *servicepb.CreateTransactionPayload, admitted scriptPlan) string {
 	_, _, version, missing, _ := s.scriptOf(ct, nil)
-	if missing != "" {
-		return missing
-	}
-
-	if version != admitted.version {
-		return domain.ErrStaleProposal.Reason()
+	if missing != "" || version != admitted.version {
+		return domain.ErrStaleInputsResolution.Reason()
 	}
 
 	plan := s.planScript(ct, nil, nil)

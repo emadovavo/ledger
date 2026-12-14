@@ -98,17 +98,10 @@ An observation can be wrong by the time apply runs. Admission reads the local st
 
 Re-deriving from an already-declared key is what keeps this from widening the read horizon: a revert's `TransactionState` is declared unconditionally by `addTransactionTargetNeeds`, so the comparison needs no new coverage and always runs before the volume reads.
 
-Numscript orders using checkpoint verification bind resolved inputs as chained
-`input_checkpoints`
-when a query batch adds a distinct input. Apply compares each new digest and
-checks repeated values through the per-order gated Scope before the next
-dependent query. A changed metadata value returns retryable stale
-before resolution can follow it to an undeclared account. With matching
-checkpoints, a later coverage miss is a genuine under-declaration and remains
-fatal. A fixed,
-always-declared key such as a revert target uses its own digest check.
-
-Rejecting on mismatch is not the same as tolerating an under-declaration. A coverage miss must stay what [coverage-gate.md](coverage-gate.md) says it is — an admission bug — so the checkpoint check runs *before* the gate can fire for this cause, and never in place of it.
+Numscript orders bind each read in the [preparation journal](#ordered-preparation-reads).
+Apply checks the key against the next call and compares its value before the
+resolver follows it. A changed value is retryable. A matching read still
+requires its declared coverage.
 
 That is a different thing from the `attrCode` → resolver registry described in the next section, which **is** central. Conflating the two is what made the older wording confusing:
 
@@ -153,9 +146,12 @@ writes and leave audit and idempotency outcomes untouched.
 RC.7 always journals the selector reads of unresolved library references,
 including the final absent pointer or content. After a matching absence,
 apply consumes the entire journal before returning `NUMSCRIPT_NOT_FOUND`.
-The journal field selects verification. Deferred planning failures retain
-the checkpoints used to replan at apply, and a checkpoint-only order can
-still use its checkpoint verifier.
+Deferred planning failures carry their selector reads and the exact prefix
+of preparation reads completed before the failure. After the usual prologue,
+the FSM repeats planning without running the VM. It can return the reproduced
+failure after consuming the entire journal. An input or sequence mismatch
+and a plan that now succeeds return `STALE_INPUTS_RESOLUTION`. A malformed
+journal entry returns `INVALID_EXECUTION_PLAN`.
 
 ## Layers 2 and 3 — resolution and loading (typed)
 

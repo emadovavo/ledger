@@ -17,9 +17,11 @@ func WithPreparationReads(source ValueSource, ledger string, journal *domain.Pre
 }
 
 type preparationValueSource struct {
-	source  ValueSource
-	ledger  string
-	journal *domain.PreparationReadJournal
+	source               ValueSource
+	ledger               string
+	journal              *domain.PreparationReadJournal
+	discovery            *DiscoveryResult
+	mutableReadAttempted bool
 }
 
 func (s *preparationValueSource) Balance(account, asset, color string) (*big.Int, error) {
@@ -28,9 +30,13 @@ func (s *preparationValueSource) Balance(account, asset, color string) (*big.Int
 	if readErr != nil {
 		return nil, readErr
 	}
+	s.mutableReadAttempted = true
 	balance, err := s.source.Balance(account, asset, color)
 	if err != nil {
 		return nil, err
+	}
+	if s.discovery != nil {
+		s.discovery.ReadVolumes[key] = struct{}{}
 	}
 	value := "0"
 	if balance != nil {
@@ -46,9 +52,14 @@ func (s *preparationValueSource) Metadata(account, key string) (string, bool, er
 	if readErr != nil {
 		return "", false, readErr
 	}
+	s.mutableReadAttempted = true
 	value, present, err := s.source.Metadata(account, key)
 	if err != nil {
 		return "", false, err
+	}
+
+	if s.discovery != nil {
+		s.discovery.ReadMetadata[canonical] = struct{}{}
 	}
 
 	return value, present, read.Observe(value, present)

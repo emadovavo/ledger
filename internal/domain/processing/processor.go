@@ -52,8 +52,6 @@ type Context struct {
 
 	// Per-order — set by the dispatcher before calling the handler.
 	Scope Scope
-	// InputCheckpoints chain sorted batches of admission's new inputs.
-	InputCheckpoints [][]byte
 	// PreparationReads verifies the order's selector miss or full preparation.
 	PreparationReads *domain.PreparationReadJournal
 
@@ -72,7 +70,7 @@ type Context struct {
 	// NumscriptPlanningFailed is set when admission forwarded THIS order after
 	// its Numscript planning failed (from OrderTechnical). The
 	// CreateTransaction handler then re-runs that planning in place of
-	// execution, against InputCheckpoints.
+	// execution, verifying its preparation journal.
 	NumscriptPlanningFailed bool
 
 	// batchInitialNextTxID is the NextTransactionId each ledger carried before
@@ -528,7 +526,7 @@ func HashOrders(orders []*raftcmdpb.Order) []byte {
 //
 //   - coverage_bits: admission rebuilds it from the proposal-wide ExecutionPlan,
 //     so the same order in a different batch would otherwise serialize differently.
-//   - input_checkpoints: cumulative admission-time distinct-input digests used
+//   - preparation_read_journal: ordered admission-time read evidence used
 //     by new orders to detect a change before the next dependent query.
 //   - preload_unavailable: an admission-forwarding marker, never logical identity.
 //   - revert_target_digest: what admission observed of the revert target when it
@@ -593,7 +591,6 @@ func (p *RequestProcessor) ProcessOrder(order *raftcmdpb.Order, s Scope) (*commo
 // handlers; system-scoped handlers don't receive it.
 func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Context) (*commonpb.LogPayload, domain.Describable) {
 	ctx.Scope = s
-	ctx.InputCheckpoints = order.GetTechnical().GetInputCheckpoints()
 	ctx.RevertTargetDigest = order.GetTechnical().GetRevertTargetDigest()
 	ctx.PreloadUnavailable = order.GetTechnical().GetPreloadUnavailable()
 	ctx.NumscriptPlanningFailed = order.GetTechnical().GetNumscriptPlanningFailed()
@@ -605,10 +602,14 @@ func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Co
 		scripted := create.GetNumscriptReference() != nil ||
 			(len(create.GetPostings()) == 0 && create.GetScript().GetPlain() != "") ||
 			execute.GetNumscriptReference() != nil || execute.GetScript().GetPlain() != ""
-		if !scripted || ctx.PreloadUnavailable || ctx.NumscriptPlanningFailed || len(ctx.InputCheckpoints) != 0 {
+		if !scripted || ctx.PreloadUnavailable {
 			return nil, &domain.ErrInvalidExecutionPlan{Reason_: "preparation journal has an incompatible order"}
 		}
-		ctx.PreparationReads = domain.VerifyPreparationReads(journal.GetReads())
+		if ctx.NumscriptPlanningFailed {
+			ctx.PreparationReads = domain.ReplanPreparationReads(journal.GetReads())
+		} else {
+			ctx.PreparationReads = domain.VerifyPreparationReads(journal.GetReads())
+		}
 	}
 	// Reset per-apply fields — only processApply/processMirrorIngest set them.
 	ctx.Boundaries = nil

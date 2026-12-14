@@ -11,8 +11,7 @@ import (
 )
 
 // DiscoveryResult holds the Ledger-shaped dependency set resolved from a
-// Numscript script via the upstream ResolveDependencies API, plus the
-// stale-inputs hash binding the balance/metadata values that resolution read.
+// Numscript script via the upstream ResolveDependencies API.
 //
 // ReadVolumes are (account, asset, color) balances the script's resolution
 // consulted (bounded sources, capped/allotment amounts, balance()/overdraft() in
@@ -26,9 +25,6 @@ import (
 // WriteMetadata are entries set_account_meta writes. Only reads must be
 // preloaded for the FSM; writes are tracked for coverage of the metadata the
 // apply path will mutate.
-//
-// Checkpoints is empty when resolution read no balance or metadata (a fully
-// static script): there are no inputs to bind, so no stale check is needed.
 //
 // Effects capture what this script WOULD do to state, evaluated against the same
 // source. They let a later order in the SAME atomic batch resolve against the
@@ -45,8 +41,6 @@ type DiscoveryResult struct {
 	WriteVolumes  map[domain.VolumeKey]struct{}
 	ReadMetadata  map[domain.MetadataKey]struct{}
 	WriteMetadata map[domain.MetadataKey]struct{}
-	// Checkpoints chain sorted batches of new resolution inputs.
-	Checkpoints [][]byte
 
 	NetBalanceDeltas map[domain.VolumeKey]*big.Int
 	MetadataWrites   map[domain.MetadataKey]string
@@ -58,18 +52,11 @@ type DiscoveryResult struct {
 // emulation-based discovery: oneof branches are fully explored, multi-send is
 // supported, and meta() is honoured (its reads become metadata dependencies).
 //
-// The ValueSource must expose admission-time state (Pebble snapshot). Its reads
-// are bound into DiscoveryResult.Checkpoints so the FSM can detect changed
-// inputs before following a dependent read (domain.ErrStaleInputsResolution).
-//
 // force mirrors the transaction's force flag: with force the resolver sees
 // unlimited balances, so bounded sources still resolve but no real balance is
 // consulted.
 //
-// A failure still returns a result: the dependency sets and Checkpoints
-// established before the failure, with no effects. Re-running the script over
-// the same values for those keys fails the same way, which is what lets the
-// FSM reproduce an admission-time failure from declared coverage alone.
+// A failure still returns the dependency sets established before the failure.
 func DiscoverNumscriptDependencies(
 	cache *NumscriptCache,
 	script string,
@@ -92,27 +79,23 @@ func DiscoverNumscriptDependenciesWithJournal(
 	force bool,
 	journal *domain.PreparationReadJournal,
 ) (*DiscoveryResult, error) {
-	return discoverNumscriptDependencies(cache, script, vars, ledgerName, source, force, nil, journal)
+	return discoverNumscriptDependencies(cache, script, vars, ledgerName, source, force, journal, true)
 }
 
-// RediscoverNumscriptDependencies repeats a discovery whose inputs admission
-// bound into expected. A query batch whose checkpoint differs fails with
-// domain.ErrStaleInputsResolution before the next dependent query. The
-// returned Checkpoints are then a prefix of expected.
-func RediscoverNumscriptDependencies(
+// ReplanNumscriptDependencies repeats planning without simulating business
+// effects. The supplied journal checks the reads through the original failure.
+func ReplanNumscriptDependencies(
 	cache *NumscriptCache,
 	script string,
 	vars map[string]string,
 	ledgerName string,
 	source ValueSource,
 	force bool,
-	expected [][]byte,
-) (*DiscoveryResult, error) {
-	if expected == nil {
-		expected = [][]byte{}
-	}
+	journal *domain.PreparationReadJournal,
+) error {
+	_, err := discoverNumscriptDependencies(cache, script, vars, ledgerName, source, force, journal, false)
 
-	return discoverNumscriptDependencies(cache, script, vars, ledgerName, source, force, expected, nil)
+	return err
 }
 
 func discoverNumscriptDependencies(
@@ -122,8 +105,8 @@ func discoverNumscriptDependencies(
 	ledgerName string,
 	source ValueSource,
 	force bool,
-	expected [][]byte,
 	journal *domain.PreparationReadJournal,
+	simulate bool,
 ) (*DiscoveryResult, error) {
 	entry := cache.getOrParseEntry(script)
 	if entry.script.err != nil {
@@ -135,29 +118,20 @@ func discoverNumscriptDependencies(
 	variablesMap := make(numscriptlib.VariablesMap, len(vars))
 	maps.Copy(variablesMap, vars)
 
-	checkpointing := NewCheckpointStore(NewStore(WithPreparationReads(source, ledgerName, journal), force), expected, force)
-
-	resolved, err := SafeResolveDependencies(parsed, context.Background(), variablesMap, checkpointing)
+	result := &DiscoveryResult{
+		ReadVolumes:  make(map[domain.VolumeKey]struct{}),
+		ReadMetadata: make(map[domain.MetadataKey]struct{}),
+	}
+	reads := &preparationValueSource{source: source, ledger: ledgerName, journal: journal, discovery: result}
+	resolved, err := SafeResolveDependencies(parsed, context.Background(), variablesMap, NewStore(reads, force))
 	if err != nil {
-		readVolumes, readMetadata := checkpointing.ReadKeys(ledgerName)
-
-		return &DiscoveryResult{
-			ReadVolumes:  readVolumes,
-			ReadMetadata: readMetadata,
-			Checkpoints:  checkpointing.Checkpoints(),
-		}, &DependencyResolutionError{
+		return result, &DependencyResolutionError{
 			Cause:                err,
-			MutableReadAttempted: checkpointing.MutableReadAttempted(),
+			MutableReadAttempted: reads.mutableReadAttempted,
 		}
 	}
-
-	result := &DiscoveryResult{
-		ReadVolumes:   make(map[domain.VolumeKey]struct{}, len(resolved.AccountsReads)),
-		WriteVolumes:  make(map[domain.VolumeKey]struct{}, len(resolved.AccountsWrites)),
-		ReadMetadata:  make(map[domain.MetadataKey]struct{}, len(resolved.MetaReads)),
-		WriteMetadata: make(map[domain.MetadataKey]struct{}, len(resolved.MetaWrites)),
-		Checkpoints:   checkpointing.Checkpoints(),
-	}
+	result.WriteVolumes = make(map[domain.VolumeKey]struct{}, len(resolved.AccountsWrites))
+	result.WriteMetadata = make(map[domain.MetadataKey]struct{}, len(resolved.MetaWrites))
 
 	// Ledger volumes are keyed by (ledger, account, asset, color): color IS a
 	// volume dimension, so a colored read dependency preloads its own segregated
@@ -217,6 +191,9 @@ func discoverNumscriptDependencies(
 	if scopedWrite {
 		return result, domain.ErrScopedBalanceUnsupported
 	}
+	if !simulate {
+		return result, nil
+	}
 
 	// Compute this script's effects (net balance deltas + metadata writes) by
 	// executing it against the same source. A later order in the same atomic
@@ -228,10 +205,10 @@ func discoverNumscriptDependencies(
 	// Effects are best-effort: a runtime failure here (insufficient funds against
 	// admission-time state, overflow, …) is NOT an admission rejection. Balance
 	// enforcement is the FSM's authoritative job — admission's contract is to
-	// preload the right keys and bind the resolution hash, both already done
+	// preload the right keys and bind the preparation reads, both already done
 	// above. If the script can't execute against the state visible now, it simply
 	// contributes no intra-batch effects; the order is still proposed and the FSM
-	// produces the definitive outcome (and the stale-inputs hash catches any
+	// produces the definitive outcome (and the preparation journal catches any
 	// divergence between admission-time and apply-time state). Running the check
 	// here as a hard reject would prematurely fail orders that the FSM would
 	// accept once earlier same-batch or concurrent orders have moved balances.
@@ -242,7 +219,7 @@ func discoverNumscriptDependencies(
 		// SafeResolveDependencies path above and the FSM re-resolution
 		// (processor_transaction_numscript.go). Only genuine runtime failures
 		// (insufficient funds against admission-time state, overflow, …) stay
-		// best-effort here: admission's contract is preload + resolution hash,
+		// best-effort here: admission's contract is preload + preparation reads,
 		// and the FSM produces the authoritative outcome.
 		if IsPanic(execErr) {
 			return result, execErr

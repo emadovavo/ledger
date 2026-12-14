@@ -102,7 +102,7 @@ replicas with different local histories, including repeated balance reads and
 `latest` resolution. A different call must fail before lookup. A different
 observation must fail before its dependent call. Verify that a matching
 journal still hits the coverage gate when coverage omits its next key.
-Replay checkpoint-only entries and check that retries and reference
+Check that retries and reference
 skips complete before any journal read. Check malformed journal entries and
 that an early business verdict does not require the journal to be consumed.
 An unresolved selector also carries a
@@ -138,17 +138,12 @@ observation into the proposal, the handler re-derives it from a key it is
 reads — not that the gate catches it afterwards. Reaching the gate for this cause
 is itself the finding, because the gate's documented meaning is an admission bug.
 
-The ordering half of that chain holds for a revert's always-declared target
-and for Numscript's chained eight-byte XXH3-128 checkpoints of distinct
-typed inputs. ADR 0005 records the accepted collision tradeoff. Admission
-stores a new checkpoint only when a query batch discovers a key; apply compares
-new checkpoints and checks repeated values before re-resolution can follow
-changed metadata to an undeclared key. A shifted value must be retryable; a
-matching checkpoint prefix followed by an undeclared read must remain fatal.
-Exercise repeated and batched reads, a successful second admission, and replay
-of a checkpoint-only order under the journal-capable interpreter. The RC.7 wire
-fixture must pin the compact OrderTechnical tags independently of the serializers. See
-[preload.md](../architecture/subsystems/fsm/preload.md#coverage-derived-from-a-read-must-bind-that-read).
+Check the ordering for a revert's always-declared target and for all journaled
+Numscript reads. A changed value must be retryable. For successful preparation,
+a matching journal entry cannot authorize an undeclared lookup. Exercise
+repeated and batched reads, a successful second admission, and deferred
+planning after idempotency and reference checks. The RC.7 wire fixture must
+pin the compact OrderTechnical tags independently of the serializers.
 
 The comparison also sits behind, not in front of, the handler's existing checks
 on the same dependency. A revert whose target is unknown, already reverted, or

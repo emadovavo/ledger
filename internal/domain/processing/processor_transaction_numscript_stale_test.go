@@ -42,20 +42,21 @@ func newNumscriptProducer() *numscriptPostingProducer {
 	}
 }
 
-func newCheckpointedNumscriptProducer(t *testing.T) *numscriptPostingProducer {
+func newJournaledNumscriptProducer(t *testing.T) *numscriptPostingProducer {
 	t.Helper()
 	producer := newNumscriptProducer()
-	discovered, err := numscript.DiscoverNumscriptDependencies(producer.cache, staleScript, nil, "test", redirectedSource{}, false)
+	var journal domain.PreparationReadJournal
+	_, err := numscript.DiscoverNumscriptDependenciesWithJournal(producer.cache, staleScript, nil, "test", redirectedSource{}, false, &journal)
 	require.NoError(t, err)
-	require.NotEmpty(t, discovered.Checkpoints)
-	producer.inputCheckpoints = discovered.Checkpoints
+	require.NotEmpty(t, journal.Reads())
+	producer.preparationReads = domain.VerifyPreparationReads(journal.Reads())
 
 	return producer
 }
 
 // TestProduce_ChangedValueWithCompletedResolutionIsStale is regression #1: a
 // COMPLETED apply-time re-resolution whose recorded balance differs from the one
-// admission bound in its checkpoint must reject with the retryable
+// admission bound in its journal must reject with the retryable
 // ErrStaleInputsResolution — the client re-admits against fresh state.
 func TestProduce_ChangedValueWithCompletedResolutionIsStale(t *testing.T) {
 	t.Parallel()
@@ -73,7 +74,7 @@ func TestProduce_ChangedValueWithCompletedResolutionIsStale(t *testing.T) {
 	}
 	volumes.expectGet(domain.NewVolumeKey("test", "wallet", "USD/2", ""), walletVol.AsReader(), nil)
 
-	producer := newCheckpointedNumscriptProducer(t)
+	producer := newJournaledNumscriptProducer(t)
 
 	_, err := producer.produceExecution(mockStore, "test", false, &commonpb.Script{Plain: staleScript})
 
@@ -101,7 +102,7 @@ func TestProduce_CoverageMissDuringResolutionIsLoudNotStale(t *testing.T) {
 		return nil, coverageMissDescribable{}
 	})
 
-	producer := newCheckpointedNumscriptProducer(t)
+	producer := newJournaledNumscriptProducer(t)
 
 	_, err := producer.produceExecution(mockStore, "test", false, &commonpb.Script{Plain: staleScript})
 
@@ -131,7 +132,7 @@ func TestProduce_InvalidExecutionPlanDuringResolutionIsLoudNotStale(t *testing.T
 		return nil, sentinel
 	})
 
-	producer := newCheckpointedNumscriptProducer(t)
+	producer := newJournaledNumscriptProducer(t)
 
 	_, err := producer.produceExecution(mockStore, "test", false, &commonpb.Script{Plain: staleScript})
 

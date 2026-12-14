@@ -325,11 +325,12 @@ that no RC.6 voter coexist with an RC.7 voter. RC.7 Numscript orders use an
 ordered preparation journal to compare each observed value before following
 a changed dependency. A metadata shift that redirects a balance read returns
 retryable `STALE_INPUTS_RESOLUTION`, where RC.6 classifies the coverage miss
-as fatal. Deferred planning failures still use input checkpoints.
+as fatal. Deferred planning failures use the journal to verify their reads before returning a refusal.
 Schema 4 requires the fresh-storage cutover for RC.7. Stop
 every RC.6 voter, retain its data and WAL volumes only for rollback, and start
 RC.7 on separate empty volumes. RC.7 removes the Numscript aggregate input
-hash and renumbers the remaining `OrderTechnical` fields. Earlier RC.7
+hash and input checkpoints. The remaining `OrderTechnical` fields use tags 1
+through 5. Earlier RC.7
 development builds with the previous layout also need separate empty data
 and WAL directories when moving to this layout. The same applies to development
 clusters that activated the experimental preparation journal capability.
@@ -991,7 +992,7 @@ entry and the preload of those keys. Bulk re-submissions of scripted
 transactions that rely on the skip are slower than on RC.6.
 
 The forwarded order carries the new internal field
-`OrderTechnical.numscript_planning_failed`, with the input checkpoints of the
+`OrderTechnical.numscript_planning_failed`, with the preparation journal of the
 values planning read. RC.6 voters ignore the marker and would execute the
 script, and they fail a `preload_unavailable` order before its reference
 check. This change therefore depends on the stopped RC.6 to RC.7 upgrade,

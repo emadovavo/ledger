@@ -528,43 +528,19 @@ When several orders arrive in one atomic batch, the FSM applies them **sequentia
 
 The next order's `admissionValueSource` then reads a balance as `snapshot value + accumulated delta`, and a metadata key as the batch's last write if any — a set returns its value as present, a tombstone returns absent (last-writer-wins) — so it resolves against exactly the state the FSM will present it.
 
-Without this, a batch where order N spends funds order N−1 credits (or reads metadata order N−1 wrote or deleted) would resolve N against a stale (pre-batch) state and mis-predict its outcome — a permanent `STALE_INPUTS_RESOLUTION` on every retry. Layering the effects keeps admission's resolution — and therefore the preload key set and `input_checkpoints` — consistent with sequential FSM apply.
+Without this, a batch where order N spends funds order N−1 credits (or reads metadata order N−1 wrote or deleted) would resolve N against a stale (pre-batch) state and mis-predict its outcome — a permanent `STALE_INPUTS_RESOLUTION` on every retry. Layering the effects keeps admission's resolution — and therefore the preload key set and the preparation journal — consistent with sequential FSM apply.
 
 ### Stale-inputs Detection
 
 When resolution's outcome depends on a current value (a `meta()`-resolved account, a `balance()`-derived amount), the preloaded key set is correct only for the *admission-time* state. If that value changes before the FSM applies the transaction, the preload set may be wrong.
 
-For new orders, admission records the values resolution reads in a `CheckpointStore` and writes chained eight-byte XXH3 digests into the order's technical sub-message. At apply time the FSM re-runs `ResolveDependencies` against a `Store` backed **only** by preloaded cache values (via the coverage-gated `Scope` — no Pebble reads, respecting the hot-path invariant), comparing digests as resolution proceeds. A mismatch returns `ErrStaleInputsResolution` (`Kind=Unavailable`, `codes.Unavailable`, retryable): the client retries, and admission re-resolves against the new values.
-
-New orders carry `OrderTechnical.input_checkpoints`: chained eight-byte XXH3 digests
-of the distinct typed keys and values observed so far, including absent
-metadata. Each digest binds the previous checkpoint and the sorted new keys in
-its query batch. Admission appends a digest only when a query batch introduces a new
-key. Apply compares each new-key digest before the next dependent query and
-checks repeated keys against their previously seen values. Changed metadata returns
-retryable stale before resolution reaches an undeclared balance. If a repeated
-read changes during admission, discovery fails before proposal. For an unkeyed
-request, admission wraps the failure in `ErrDependencyDiscoveryFailed`, but the
-public response retains its `ErrStaleInputsResolution` cause: retryable
-`STALE_INPUTS_RESOLUTION` / `Unavailable`. For a keyed request, admission
-forwards an order marked `preload_unavailable` so the FSM can replay a frozen
-result or return `PRELOAD_UNAVAILABLE`. Apply-time drift also returns
-`STALE_INPUTS_RESOLUTION`, so that public reason alone does not identify which
-phase detected the change. A matching prefix
-followed by an undeclared read remains a fatal admission under-declaration.
-Checkpoint bytes grow with the number of batches that add a
-new key, while repeated reads of the same key add no bytes. Static scripts
-carry none. Checkpoints are excluded from audit and idempotency
-business-intent hashes.
-
-This design uses the first eight bytes of XXH3-128 for each checkpoint.
-XXH3 is non-cryptographic, so the shorter payload increases the chance that
-different input sets compare equal, especially when an input can be chosen
-adversarially. A missed comparison can leave a changed dependency classified
-as a coverage failure. The tradeoff and its release review are recorded in
-[ADR 0005](../adr/0005-numscript-distinct-input-checkpoints.md).
-
-The digest covers only values that *determined* the resolution — not every preloaded balance. A plain bounded source is a read *dependency* (it must be preloaded so the apply-path balance check can run) but its value does not change which keys are discovered, so it is not part of the digest. Fully-static scripts read nothing at resolution time and carry no checkpoint; the FSM then skips the check.
+Admission records each logical read made during resolution in the
+[ordered preparation journal](../architecture/subsystems/fsm/preload.md#ordered-preparation-reads).
+At apply, `ResolveDependencies` uses the coverage-gated cache. Changed values
+return retryable `STALE_INPUTS_RESOLUTION` before dependent reads. A declared
+read still requires coverage. Journal size grows with each observed read,
+including repeats. A static script can carry an empty journal. Audit and
+idempotency hashes use the business intent and exclude the technical journal.
 
 ### Preload-unavailable forwarding (idempotent-replay safety)
 
@@ -572,7 +548,7 @@ Stale-inputs detection handles the case where discovery *succeeds* but the value
 
 So discovery failure is treated as a **preparation gap, not a verdict**:
 
-- **Admission** — if the batch carries an idempotency key, admission does *not* fail fast. It marks the order `OrderTechnical.preload_unavailable = true` and forwards it (empty coverage, no input checkpoints). Without a key there is no replay to preserve, so it keeps the cheap fail-fast (`DEPENDENCY_DISCOVERY_FAILED`).
+- **Admission** — if the batch carries an idempotency key, admission does *not* fail fast. It marks the order `OrderTechnical.preload_unavailable = true` and forwards it (empty coverage, no preparation journal). Without a key there is no replay to preserve, so it keeps the cheap fail-fast (`DEPENDENCY_DISCOVERY_FAILED`).
 - **FSM** — the per-proposal idempotency dedup runs *before* `ProcessOrders`, so a **replay short-circuits to the frozen outcome**. Without a replay, `ProcessOrders` executes the batch in sequence and fails the forwarded order **at its own position** with `ErrPreloadUnavailable` (`ERROR_REASON_PRELOAD_UNAVAILABLE`, `Kind=Unavailable`). An earlier order that fails definitively (`INSUFFICIENT_FUNDS`, `VOLUME_OVERFLOW`, …) therefore produces that audited, frozen verdict: admission's overlay folds earlier orders' effects without checking funds, so a script reading a balance the earlier order would overdraw is forwarded, and the FSM must not let that preparation gap mask the real rejection. `PRELOAD_UNAVAILABLE` surfaces only when every order before the forwarded one would have applied; the batch is atomic, so those effects are discarded with it. A forwarded order that whitelists `TRANSACTION_REFERENCE_CONFLICT` and carries a `reference` first goes through the ledger checks and the reference check, which read only keys the request declares: an existing reference skips the order, and a free one fails it with `ErrPreloadUnavailable` before anything admission did not plan is read. No other `skippable_reasons` entry turns a forwarded order into a skip.
 
 That reason is **retryable and deliberately neither auditable nor freezable**: a preparation gap is not an executed business outcome. A non-replay preload-unavailable writes no audit entry or idempotency result; the client retries and eventually re-admits successfully or replays an outcome frozen by another proposal. `preload_unavailable` rides in `OrderTechnical`, so it is excluded from the idempotency hash — a forwarded retry hashes identically to the original, which lets the FSM dedup match and replay.
@@ -581,12 +557,10 @@ That reason is **retryable and deliberately neither auditable nor freezable**: a
 
 A `CreateTransaction` or `ExecuteNumscript` that carries a `reference` and whitelists `TRANSACTION_REFERENCE_CONFLICT` is skipped by the FSM when the reference exists, before the script is looked at. Admission's `predictOrderSkip` only mirrors that decision to keep a skipped order's effects out of the batch overlay; it does not decide whether the script is planned. Every such order is planned. A planning failure is not refused at admission when the skip is predicted or the order is keyed, because the refusal would run before the FSM's idempotency dedup and could deny the replay of a batch that committed through the skip. An unkeyed order not predicted to skip keeps the fail-fast refusal: no outcome is retained for it.
 
-A keyed order that resolves a library reference is treated the same way, whether or not the FSM can skip it. The script's content is stored state: the version can be missing on one attempt, which freezes `NUMSCRIPT_NOT_FOUND` under the key, and saved before the next. Refusing the planning failure of the saved script at admission would return it in place of the frozen outcome. An inline script's failure is a function of the request alone only when planning read no balance or metadata value before it.
+A keyed order that resolves a library reference is treated the same way, whether or not the FSM can skip it. The script's content is stored state: the version can be missing on one attempt, which freezes `NUMSCRIPT_NOT_FOUND` under the key, and saved before the next. Refusing the planning failure of the saved script at admission would return it in place of the frozen outcome. Only an inline script's failure is a function of the request alone.
 
-A keyed order whose planning read such a value before a failure admission would refuse is forwarded as well. Another value can stop planning earlier on a state-dependent failure, which is forwarded, and the batch can then freeze another order's refusal under the key ([example](../architecture/subsystems/admission/idempotency.md#failures-reached-through-a-state-read)).
-
-- **Admission** — on a planning failure it sets `OrderTechnical.numscript_planning_failed`, declares the keys `DiscoverNumscriptDependencies` read before failing (it returns them, with their `Checkpoints`, alongside the error) and binds those checkpoints in `input_checkpoints`. This applies to any failure when the skip is predicted. Under an idempotency key it applies to the failures admission would otherwise refuse, for an order the FSM can skip, for a library reference, exact or `latest`, and for any script that read a balance or metadata value before failing (`failedAfterStateRead`). A host-context error or a recovered Numscript panic is always refused at admission. State-dependent failures of an order not predicted to skip keep the `preload_unavailable` path above.
-- **FSM** — `processCreateTransaction` runs its prologue first, so an existing reference skips the order. Otherwise `replanFailedScript` re-runs the discovery over the declared keys instead of executing (`RediscoverNumscriptDependencies`, which compares each query batch with `input_checkpoints`). The same failure after every checkpoint matched is the order's outcome: audited and frozen when it is a definitive failure, or a batch rejection that leaves the key free when it is an `UncommittedFailure` such as an unclassified compile error. A checkpoint that differs, a failure reached before the last checkpoint, a read outside the declared keys (probed with `Scope.IsCovered`, so no coverage miss is recorded) or a planning that now succeeds returns the retryable `ErrStaleInputsResolution`.
+- **Admission** — on a planning failure it sets `OrderTechnical.numscript_planning_failed`, declares the keys `DiscoverNumscriptDependenciesWithJournal` read before failing and carries the completed reads in the preparation journal. This applies to any failure when the skip is predicted. Under an idempotency key it applies to the failures admission would otherwise refuse, for an order the FSM can skip and for a library reference, exact or `latest`. A host-context error or a recovered Numscript panic is always refused at admission. State-dependent failures of an order not predicted to skip keep the `preload_unavailable` path above.
+- **FSM** — `processCreateTransaction` runs its prologue first, so an existing reference skips the order. Otherwise `replanFailedScript` repeats planning through the covered scope without running the VM. After consuming the journal, a reproduced definitive failure is audited and frozen. An uncommitted failure, such as an unclassified compile error, leaves the key free. Changed observations, a different read sequence, a read outside coverage, or successful re-planning return retryable `ErrStaleInputsResolution`.
 
 See the replay contracts for [a skipped scripted transaction](../architecture/subsystems/admission/idempotency.md#replay-after-a-skipped-scripted-transaction) and [a removed or late-saved reference](../architecture/subsystems/admission/idempotency.md#replay-after-a-referenced-script-is-removed).
 

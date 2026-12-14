@@ -23,13 +23,20 @@ const preparationFingerprintSize = 16
 // caller follows it. The lookup itself still uses the caller's covered scope.
 // The zero value records reads and a nil journal disables verification.
 type PreparationReadJournal struct {
-	reads     [][]byte
-	next      int
-	verifying bool
+	reads      [][]byte
+	next       int
+	verifying  bool
+	replanning bool
 }
 
 func VerifyPreparationReads(reads [][]byte) *PreparationReadJournal {
 	return &PreparationReadJournal{reads: reads, verifying: true}
+}
+
+// ReplanPreparationReads verifies the prefix of a failed preparation. A
+// changed call sequence in that path requires a new admission.
+func ReplanPreparationReads(reads [][]byte) *PreparationReadJournal {
+	return &PreparationReadJournal{reads: reads, verifying: true, replanning: true}
 }
 
 func (j *PreparationReadJournal) Reads() [][]byte {
@@ -54,11 +61,14 @@ func (j *PreparationReadJournal) Begin(kind PreparationReadKind, key interface{ 
 
 	if j.verifying {
 		if j.next >= len(j.reads) {
-			return PreparationRead{}, j.invalid("unexpected additional read")
+			return PreparationRead{}, j.diverged("unexpected additional read")
 		}
 		entry := j.reads[j.next]
-		if len(entry) != 2*preparationFingerprintSize || !bytes.Equal(entry[:preparationFingerprintSize], fingerprint[:preparationFingerprintSize]) {
-			return PreparationRead{}, j.invalid("read differs from the declared call")
+		if len(entry) != 2*preparationFingerprintSize {
+			return PreparationRead{}, j.invalid("invalid entry length")
+		}
+		if !bytes.Equal(entry[:preparationFingerprintSize], fingerprint[:preparationFingerprintSize]) {
+			return PreparationRead{}, j.diverged("read differs from the declared call")
 		}
 	}
 
@@ -92,10 +102,18 @@ func (r PreparationRead) Observe(value string, present bool) Describable {
 
 func (j *PreparationReadJournal) Complete() Describable {
 	if j != nil && j.verifying && j.next != len(j.reads) {
-		return j.invalid("unconsumed reads")
+		return j.diverged("unconsumed reads")
 	}
 
 	return nil
+}
+
+func (j *PreparationReadJournal) diverged(detail string) Describable {
+	if j.replanning {
+		return ErrStaleInputsResolution
+	}
+
+	return j.invalid(detail)
 }
 
 func (j *PreparationReadJournal) invalid(detail string) *ErrInvalidExecutionPlan {

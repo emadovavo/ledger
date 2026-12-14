@@ -174,8 +174,8 @@ An order the FSM can skip before it reaches its script is planned whatever
 decides whether the order's effects feed later orders of the batch. If its
 planning fails and the skip is predicted, or the order is keyed and the
 failure is one admission would refuse, admission forwards the order with
-`OrderTechnical.numscript_planning_failed`, the keys planning read and their
-input checkpoints, and the FSM skips the order or re-runs the planning. An
+`OrderTechnical.numscript_planning_failed`, the keys planning read and
+the preparation journal, and the FSM skips the order or re-runs the planning. An
 unkeyed order that admission does not predict to skip is still refused here,
 and so is a cancelled or timed-out request or a recovered Numscript panic. A
 keyed order that admission does not predict to skip and whose planning failure

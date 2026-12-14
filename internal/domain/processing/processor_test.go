@@ -45,13 +45,13 @@ func TestHashOrders_ExcludesCoverageBits(t *testing.T) {
 		"CoverageBits must not change the idempotency hash")
 }
 
-func TestHashOrders_ExcludesInputCheckpoints(t *testing.T) {
+func TestHashOrders_ExcludesPreparationReadJournal(t *testing.T) {
 	t.Parallel()
 	order := &raftcmdpb.Order{
 		Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{Ledger: "L"}},
 	}
 	baseline := HashOrders([]*raftcmdpb.Order{order})
-	order.Technical = &raftcmdpb.OrderTechnical{InputCheckpoints: [][]byte{{1, 2, 3}}}
+	order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: [][]byte{{1, 2, 3}}}}
 	require.Equal(t, baseline, HashOrders([]*raftcmdpb.Order{order}))
 }
 
@@ -104,9 +104,9 @@ func TestMarshalOrderBusinessIntent_ExcludesTechnical(t *testing.T) {
 			LedgerScoped: &raftcmdpb.LedgerScopedOrder{Ledger: "ledger-a"},
 		},
 		Technical: &raftcmdpb.OrderTechnical{
-			CoverageBits:       []byte{0b1010_1010},
-			InputCheckpoints:   [][]byte{{1, 2, 3}},
-			PreloadUnavailable: true,
+			CoverageBits:           []byte{0b1010_1010},
+			PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: [][]byte{{1, 2, 3}}},
+			PreloadUnavailable:     true,
 		},
 	}
 

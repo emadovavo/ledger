@@ -22,7 +22,6 @@ type numscriptPostingProducer struct {
 	cache            *numscript.NumscriptCache
 	ledgerName       string
 	assetCache       map[string]cachedAssetPrecision
-	inputCheckpoints [][]byte
 	preparationReads *domain.PreparationReadJournal
 }
 
@@ -32,10 +31,8 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 	}
 
 	// Re-resolve against the coverage-gated Scope (preloaded cache values only).
-	// Journaled orders compare every logical read. Checkpointed orders compare
-	// observations before the next dependent query. A value mismatch lets
-	// admission rebuild dependency coverage.
-	if p.preparationReads != nil || len(p.inputCheckpoints) > 0 {
+	// A changed observation lets admission rebuild dependency coverage.
+	if p.preparationReads != nil {
 		// Parse the script (uses cache to avoid re-parsing): dependency
 		// re-resolution walks the AST; execution below runs the VM.
 		parsed, err := p.cache.GetOrParse(script.GetPlain())
@@ -53,14 +50,7 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 		// (which has no recover of its own) — an escaped panic would crash and
 		// could diverge nodes. Not every resolve error is a stale input, so the
 		// three failure classes are triaged below.
-		var resolver numscriptlib.Store
-		var checkpointing *numscript.CheckpointStore
-		if p.preparationReads != nil {
-			resolver = numscript.NewStore(numscript.WithPreparationReads(valueSource, ledgerName, p.preparationReads), force)
-		} else {
-			checkpointing = numscript.NewCheckpointStore(numscript.NewStore(valueSource, force), p.inputCheckpoints, force)
-			resolver = checkpointing
-		}
+		resolver := numscript.NewStore(numscript.WithPreparationReads(valueSource, ledgerName, p.preparationReads), force)
 		if _, resolveErr := numscript.SafeResolveDependencies(parsed, context.Background(), vars, resolver); resolveErr != nil {
 			if errors.Is(resolveErr, domain.ErrStaleInputsResolution) {
 				return nil, domain.ErrStaleInputsResolution
@@ -97,23 +87,11 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 				return nil, violation
 			}
 
-			if p.preparationReads != nil {
-				return nil, &domain.ErrInvalidExecutionPlan{Reason_: "Numscript resolution failed after matching admitted preparation reads"}
-			}
-
-			// (3) Otherwise it is a genuine input-shift (a var origin now points
-			// at a missing/changed value) on a script admission already resolved,
-			// not a client script bug — surface it as stale so the client
-			// re-admits against fresh state.
-			return nil, domain.ErrStaleInputsResolution
+			return nil, &domain.ErrInvalidExecutionPlan{Reason_: "Numscript resolution failed after matching admitted preparation reads"}
 		}
 
-		if p.preparationReads != nil {
-			if err := p.preparationReads.Complete(); err != nil {
-				return nil, err
-			}
-		} else if err := checkpointing.Complete(); err != nil {
-			return nil, domain.ErrStaleInputsResolution
+		if err := p.preparationReads.Complete(); err != nil {
+			return nil, err
 		}
 	}
 
@@ -334,7 +312,7 @@ func replanFailedScript(
 	ledgerName string,
 	force bool,
 	script *commonpb.Script,
-	expectedCheckpoints [][]byte,
+	journal *domain.PreparationReadJournal,
 ) domain.Describable {
 	if script == nil || script.GetPlain() == "" {
 		return &domain.ErrInvalidExecutionPlan{
@@ -342,17 +320,23 @@ func replanFailedScript(
 		}
 	}
 
-	source := &declaredValueSource{scopeValueSource{store: s, ledgerName: ledgerName}}
+	if journal == nil {
+		return &domain.ErrInvalidExecutionPlan{Reason_: "order marked numscript_planning_failed carries no preparation journal"}
+	}
 
-	observed, err := numscript.RediscoverNumscriptDependencies(cache, script.GetPlain(), script.GetVars(), ledgerName, source, force, expectedCheckpoints)
+	source := &declaredValueSource{scopeValueSource{store: s, ledgerName: ledgerName}}
+	err := numscript.ReplanNumscriptDependencies(cache, script.GetPlain(), script.GetVars(), ledgerName, source, force, journal)
 	if err == nil || errors.Is(err, domain.ErrStaleInputsResolution) {
 		return domain.ErrStaleInputsResolution
 	}
 
-	// A failure that came before admission's last checkpoint read fewer
-	// inputs than admission did.
-	if len(observed.Checkpoints) != len(expectedCheckpoints) {
-		return domain.ErrStaleInputsResolution
+	if violation := domain.CoverageContractViolation(err); violation != nil {
+		return violation
+	}
+	if !numscript.IsPanic(err) {
+		if incomplete := journal.Complete(); incomplete != nil {
+			return incomplete
+		}
 	}
 
 	failure, ok := errors.AsType[domain.Describable](err)

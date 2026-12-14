@@ -33,9 +33,9 @@ import (
 // rc.4 node before starting rc.5. validateRCUpgrade checks adjacency, and
 // rc.6 removes the published ValidateRestore RPC at the unchanged service
 // protocol revision, so old and new restore-mode servers must not overlap.
-// RC.7 introduces Numscript input checkpoints after the published RC.6, whose
+// RC.7 introduces the Numscript preparation journal after the published RC.6, whose
 // aggregate-hash apply path would classify the same order differently. Stop
-// RC.6 voters before checkpoint orders can be proposed. RC.7 also changes
+// RC.6 voters before journaled orders can be proposed. RC.7 also changes
 // signing persistence and Discovery; validateRCUpgrade rejects old-to-RC.7
 // updates before the stopped phase can run. Keep the boundary listed so the
 // frozen-revision wire exception is mechanically fenced. The protocol checker

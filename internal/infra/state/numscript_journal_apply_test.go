@@ -13,12 +13,13 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-func TestFSMApplyAcceptsCheckpointedNumscriptOrder(t *testing.T) {
+func TestFSMApplyAcceptsJournaledNumscriptOrder(t *testing.T) {
 	t.Parallel()
-	const ledger = "checkpointed-numscript"
+	const ledger = "journaled-numscript"
 	const script = `vars { monetary $amount = balance(@bank, USD/2) }
-send $amount (source = @world destination = @bank:checkpoint-proof)`
-	discovered, err := numscript.DiscoverNumscriptDependencies(numscript.NewNumscriptCache(16), script, nil, ledger, checkpointGateSource{}, false)
+send $amount (source = @world destination = @bank:journal-proof)`
+	var journal domain.PreparationReadJournal
+	_, err := numscript.DiscoverNumscriptDependenciesWithJournal(numscript.NewNumscriptCache(16), script, nil, ledger, journalGateSource{}, false, &journal)
 	require.NoError(t, err)
 
 	machine, store, _ := newTestMachine(t)
@@ -30,10 +31,10 @@ send $amount (source = @world destination = @bank:checkpoint-proof)`
 
 	order := createTransactionOrder(ledger, false)
 	order.GetLedgerScoped().GetApply().GetCreateTransaction().Script = &commonpb.Script{Plain: script}
-	order.Technical = &raftcmdpb.OrderTechnical{InputCheckpoints: discovered.Checkpoints}
-	require.Len(t, order.GetTechnical().GetInputCheckpoints(), 1)
+	order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: journal.Reads()}}
+	require.Len(t, order.GetTechnical().GetPreparationReadJournal().GetReads(), 1)
 	proposal := makeProposal(2, order)
-	for _, account := range []string{"world", "bank", "bank:checkpoint-proof"} {
+	for _, account := range []string{"world", "bank", "bank:journal-proof"} {
 		key := domain.NewVolumeKey(ledger, account, "USD/2", "")
 		id, _ := attributes.MakeKey(key.Bytes())
 		proposal.ExecutionPlan.Attributes = append(proposal.ExecutionPlan.Attributes,
@@ -47,5 +48,5 @@ send $amount (source = @world destination = @bank:checkpoint-proof)`
 	postings := result.Results[0].Logs[0].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().GetPostings()
 	require.Len(t, postings, 1)
 	require.Equal(t, uint64(1000), postings[0].GetAmount().ToBigInt().Uint64())
-	require.Equal(t, "bank:checkpoint-proof", postings[0].GetDestination())
+	require.Equal(t, "bank:journal-proof", postings[0].GetDestination())
 }

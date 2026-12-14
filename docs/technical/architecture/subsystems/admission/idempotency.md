@@ -212,7 +212,7 @@ skip and the script's failure.
 Admission plans the script of every such order, whether or not it predicts the
 skip. An order predicted to skip adds nothing to the batch effects that later
 orders resolve against, but it carries its script coverage and input
-checkpoints like any other planned order.
+a preparation journal like any other planned order.
 
 When planning fails, admission forwards the order instead of refusing it:
 
@@ -230,7 +230,7 @@ loudly. Admission refuses both, whatever the skip prediction or key.
 
 The forwarded order carries `OrderTechnical.numscript_planning_failed`. Its
 coverage holds the keys planning read before it failed, and
-`input_checkpoints` binds their values. An unkeyed order that admission
+`preparation_read_journal` binds the completed reads, including library selector reads. An unkeyed order that admission
 does not predict to skip keeps the fail-fast refusal: no outcome is retained
 for it.
 
@@ -238,13 +238,13 @@ At apply, the idempotency lookup runs first. A matching live key replays its
 outcome without an audit entry. Otherwise `processCreateTransaction` runs its
 usual checks: ledger deletion, then the reference. An existing reference skips
 the order. Past the reference check, the marked order is not executed.
-`replanFailedScript` re-runs admission's planning (`DiscoverNumscriptDependencies`)
+`replanFailedScript` re-runs admission's planning (`ReplanNumscriptDependencies`)
 over the order's coverage:
 
 | Apply-time planning | Outcome |
 |---|---|
-| Fails after matching every checkpoint in `input_checkpoints` | That failure. A definitive failure is audited and frozen under the key. A failure that cannot be committed, such as an unclassified compile error or a recovered library panic, rejects the batch without an audit entry and leaves the key free, as at admission. |
-| Reads a value that breaks a checkpoint, fails before the last checkpoint, or reads a key the order did not declare | `STALE_INPUTS_RESOLUTION`: retryable, no audit entry, nothing frozen |
+| Fails after consuming the preparation journal | That failure. A definitive failure is audited and frozen under the key. A failure that cannot be committed, such as an unclassified compile error or a recovered library panic, rejects the batch without an audit entry and leaves the key free, as at admission. |
+| Observes a changed value or call sequence, or reaches an undeclared key | `STALE_INPUTS_RESOLUTION`: retryable, no audit entry, nothing frozen |
 | Succeeds | `STALE_INPUTS_RESOLUTION`: admission's failure no longer holds |
 
 Planning is a function of the script, its variables and the values it reads,
@@ -265,7 +265,7 @@ Idempotency keys also govern a narrower, forward-vs-terminate decision admission
 ### The two signals
 
 1. **Where the script comes from.** An inline script is part of the request: a retry carries the same text, so a failure no state read caused repeats on every attempt. A library reference, exact or `latest`, names stored state. An exact version's content never changes once saved, but the version can be missing on one attempt and present on the next, and `latest` can move to a newer version. A keyed attempt made while the version was missing froze `NUMSCRIPT_NOT_FOUND`, so a later failure of the same request must reach the FSM dedup gate.
-2. **Read-attempt provenance.** `CheckpointStore.MutableReadAttempted()` (`internal/domain/processing/numscript/checkpoint_store.go`) reports whether resolution delegated any balance/metadata lookup to the inner store before failing — **including a lookup that itself returned an error**. This is carried out of `DiscoverNumscriptDependencies` through the typed `DependencyResolutionError` (`internal/domain/processing/numscript/resolution_error.go`).
+2. **Read-attempt provenance.** The preparation value source records whether resolution attempted any mutable balance or metadata lookup before failing — **including a lookup that itself returned an error**. This is carried out of `DiscoverNumscriptDependencies` through the typed `DependencyResolutionError` (`internal/domain/processing/numscript/resolution_error.go`).
 
 ### Decision flow
 

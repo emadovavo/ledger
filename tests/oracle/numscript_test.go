@@ -680,7 +680,7 @@ func TestScript_ReplannedFailureIsStaleWhenLatestAdvances(t *testing.T) {
 	require.NotEqual(t, verdict.Key(), readmitted.Key())
 
 	stale := second.State.ApplyAdmitted(bulk, verdict)
-	require.Equal(t, domain.ErrStaleProposal.Reason(), stale.Reason)
+	require.Equal(t, domain.ErrStaleInputsResolution.Reason(), stale.Reason)
 	require.Equal(t, hashState(second.State), hashState(stale.State))
 	require.Equal(t, domain.ErrReasonNumscriptExecutionError, second.State.ApplyAdmitted(bulk, readmitted).Reason)
 

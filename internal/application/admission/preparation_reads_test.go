@@ -6,7 +6,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/domain/processing/numscript"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -65,21 +64,8 @@ send $second (source = @world destination = @merchant)`
 			require.Empty(t, journaled.GetRequiredCapabilities())
 			require.NotNil(t, journaled.GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal())
 
-			// A checkpoint-only proposal still selects its own verifier.
-			discovered, err := numscript.DiscoverNumscriptDependencies(h.admission.numscriptCache, script, nil, ledger,
-				&admissionValueSource{admission: h.admission, ledgerName: ledger, effects: newBatchEffects()}, false)
-			require.NoError(t, err)
-			require.NotEmpty(t, discovered.Checkpoints)
-			checkpointed := journaled.CloneVT()
-			checkpointed.Idempotency.Key = "checkpointed"
-			checkpointed.PredictedIndex = 0
-			checkpointTechnical := checkpointed.GetBatch().GetOrders()[0].GetTechnical()
-			checkpointTechnical.PreparationReadJournal = nil
-			checkpointTechnical.InputCheckpoints = discovered.Checkpoints
-			require.NoError(t, h.apply(checkpointed).Error)
-
 			audit := h.machine.State.NextAuditSequenceID
-			replayed, err := h.admission.Admit(ctx, servicepb.UnsignedApplyRequest("checkpointed", execute))
+			replayed, err := h.admission.Admit(ctx, original)
 			require.NoError(t, err)
 			require.True(t, replayed.Replayed)
 			require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
@@ -113,7 +99,6 @@ send $second (source = @world destination = @merchant)`
 			proposal := h.proposals[before]
 			require.Empty(t, proposal.GetRequiredCapabilities())
 			technical := proposal.GetBatch().GetOrders()[0].GetTechnical()
-			require.Empty(t, technical.GetInputCheckpoints())
 			reads := technical.GetPreparationReadJournal().GetReads()
 			require.Len(t, reads, 5, "pointer, content, metadata, balance, repeated balance")
 			require.Equal(t, reads[3], reads[4])
@@ -152,7 +137,7 @@ send $second (source = @world destination = @merchant)`
 			require.NoError(t, replay.Error)
 			require.True(t, replay.Replayed)
 			malformed.Idempotency = nil
-			require.ErrorContains(t, h.apply(malformed).Error, "preparation journal read 0: read differs")
+			require.ErrorContains(t, h.apply(malformed).Error, "preparation journal read 0: invalid entry length")
 			require.Equal(t, sequence+1, h.machine.State.NextAuditSequenceID)
 
 			referenced := execute.CloneVT()
@@ -214,5 +199,47 @@ func TestPreparationReadJournalPreservesDeferredReferenceVerdicts(t *testing.T) 
 	require.Equal(t, audit+1, h.machine.State.NextAuditSequenceID)
 	technical := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()[0].GetTechnical()
 	require.True(t, technical.GetNumscriptPlanningFailed())
-	require.Nil(t, technical.GetPreparationReadJournal())
+	require.Len(t, technical.GetPreparationReadJournal().GetReads(), 2)
+}
+
+func TestPreparationReadJournalRejectsChangedDeferredSelector(t *testing.T) {
+	t.Parallel()
+
+	h := newMetadataReplayHarness(t)
+	ctx := attributedTestContext(t.Context())
+	_, err := h.admission.Admit(ctx, numscriptReplayBatch("", numscriptReplaySaveContent("ns", "1.0.0",
+		"vars { account $dest }\nsend [USD/2 100] (source = @world destination = $dest)")))
+	require.NoError(t, err)
+
+	h.pendingApplies = make(chan func(), 2)
+	saveDone := make(chan error, 1)
+	go func() {
+		_, err := h.admission.Admit(ctx, numscriptReplayBatch("", numscriptReplaySave("ns", "2.0.0")))
+		saveDone <- err
+	}()
+	applySave := <-h.pendingApplies
+
+	request := numscriptReplayBatch("deferred", numscriptReplayReference("ns", "latest"))
+	referenceDone := make(chan error, 1)
+	go func() {
+		_, err := h.admission.Admit(ctx, request)
+		referenceDone <- err
+	}()
+	applyReference := <-h.pendingApplies
+
+	order := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()[0]
+	require.True(t, order.GetTechnical().GetNumscriptPlanningFailed())
+	require.Len(t, order.GetTechnical().GetPreparationReadJournal().GetReads(), 2)
+	applySave()
+	require.NoError(t, <-saveDone)
+	audit := h.machine.State.NextAuditSequenceID
+	applyReference()
+	require.ErrorIs(t, <-referenceDone, domain.ErrStaleInputsResolution)
+	require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
+
+	h.pendingApplies = nil
+	result, err := h.admission.Admit(ctx, request)
+	require.NoError(t, err)
+	require.False(t, result.Replayed)
+	require.Len(t, result.Logs, 1)
 }

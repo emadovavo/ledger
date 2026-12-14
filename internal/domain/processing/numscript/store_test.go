@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 
 	numscriptlib "github.com/formancehq/numscript"
 
@@ -107,122 +108,69 @@ func TestStore_ScopedRejectionIsValidationError(t *testing.T) {
 	require.Equal(t, domain.ErrReasonValidation, d.Reason())
 }
 
-func TestCheckpointStore_BindsMetadataRecordBoundaries(t *testing.T) {
+func TestPreparationReads_BindsMetadataRecordBoundaries(t *testing.T) {
 	t.Parallel()
-	a := NewCheckpointStore(NewStore(newFakeSource().withMetadata("acct", "k1", "v\nacct:k2=w").build(t), false), nil, false)
-	b := NewCheckpointStore(NewStore(newFakeSource().withMetadata("acct", "k1", "v").withMetadata("acct", "k2", "w").build(t), false), nil, false)
+	a := &domain.PreparationReadJournal{}
+	b := &domain.PreparationReadJournal{}
+	first := NewStore(WithPreparationReads(newFakeSource().withMetadata("acct", "k1", "v\nacct:k2=w").build(t), "ledger", a), false)
+	second := NewStore(WithPreparationReads(newFakeSource().withMetadata("acct", "k1", "v").withMetadata("acct", "k2", "w").build(t), "ledger", b), false)
 	query := numscriptlib.MetadataQuery{{Account: "acct", Keys: []string{"k1", "k2"}}}
-	_, err := a.GetAccountsMetadata(t.Context(), query)
+	_, err := first.GetAccountsMetadata(t.Context(), query)
 	require.NoError(t, err)
-	_, err = b.GetAccountsMetadata(t.Context(), query)
+	_, err = second.GetAccountsMetadata(t.Context(), query)
 	require.NoError(t, err)
-	require.NotEqual(t, a.Checkpoints(), b.Checkpoints())
+	require.NotEqual(t, a.Reads(), b.Reads())
 }
 
-// stubStore is a minimal numscriptlib.Store implementation for checkpoint
-// tests. balErr/metaErr, when set, force the corresponding lookup to fail —
-// used to prove a FAILED lookup still marks a read attempt.
-type stubStore struct {
-	balances numscriptlib.Balances
-	balErr   error
-
-	meta    numscriptlib.AccountsMetadata
-	metaErr error
-}
-
-func (s *stubStore) GetBalances(context.Context, numscriptlib.BalanceQuery) (numscriptlib.Balances, error) {
-	if s.balErr != nil {
-		return nil, s.balErr
-	}
-
-	return s.balances, nil
-}
-
-func (s *stubStore) GetAccountsMetadata(context.Context, numscriptlib.MetadataQuery) (numscriptlib.AccountsMetadata, error) {
-	if s.metaErr != nil {
-		return nil, s.metaErr
-	}
-
-	return s.meta, nil
-}
-
-// TestCheckpointStore_TracksFailedLookups pins that MutableReadAttempted
-// reports whether the resolver attempted a mutable read, including a failed
-// lookup that produced no checkpoint.
-func TestCheckpointStore_TracksFailedLookups(t *testing.T) {
+func TestPreparationReads_TracksFailedLookups(t *testing.T) {
 	t.Parallel()
 
-	t.Run("no read", func(t *testing.T) {
-		t.Parallel()
+	balances := numscriptlib.BalanceQuery{{Account: "acc", Asset: "COIN"}}
+	metadata := numscriptlib.MetadataQuery{{Account: "acc", Keys: []string{"k"}}}
+	cause := errors.New("unavailable")
+	for _, tc := range []struct {
+		name      string
+		force     bool
+		metadata  bool
+		fails     bool
+		attempted bool
+	}{
+		{name: "balance", attempted: true},
+		{name: "forced balance", force: true},
+		{name: "metadata with force", force: true, metadata: true, attempted: true},
+		{name: "failed balance", fails: true, attempted: true},
+		{name: "failed metadata", metadata: true, fails: true, attempted: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			source := NewMockValueSource(gomock.NewController(t))
+			journal := &domain.PreparationReadJournal{}
+			values := &preparationValueSource{source: source, ledger: "ledger", journal: journal}
+			require.False(t, values.mutableReadAttempted)
+			store := NewStore(values, tc.force)
+			var wantErr error
+			if tc.fails {
+				wantErr = cause
+			}
 
-		rs := NewCheckpointStore(&stubStore{}, nil, false)
-		require.False(t, rs.MutableReadAttempted())
-		require.Empty(t, rs.Checkpoints())
-	})
-
-	t.Run("successful balance read", func(t *testing.T) {
-		t.Parallel()
-
-		rs := NewCheckpointStore(&stubStore{
-			balances: numscriptlib.Balances{{Account: "acc", Asset: "COIN", Amount: big.NewInt(100)}},
-		}, nil, false)
-
-		_, err := rs.GetBalances(context.Background(), numscriptlib.BalanceQuery{{Account: "acc", Asset: "COIN"}})
-		require.NoError(t, err)
-		require.True(t, rs.MutableReadAttempted())
-	})
-
-	t.Run("forced balance read does not count", func(t *testing.T) {
-		t.Parallel()
-
-		// Under force the inner Store returns MaxForceBalance without consulting
-		// the ValueSource, so a forced balance query reads no mutable state and
-		// MUST NOT set the flag — otherwise a later deterministic failure would be
-		// misclassified as state-dependent and forwarded into an indefinite
-		// PRELOAD_UNAVAILABLE loop (EN-1557). The stub returns a row even under
-		// force, so the test exercises the force check.
-		rs := NewCheckpointStore(&stubStore{
-			balances: numscriptlib.Balances{{Account: "acc", Asset: "COIN", Amount: big.NewInt(100)}},
-		}, nil, true)
-
-		_, err := rs.GetBalances(context.Background(), numscriptlib.BalanceQuery{{Account: "acc", Asset: "COIN"}})
-		require.NoError(t, err)
-		require.False(t, rs.MutableReadAttempted(), "a forced balance query reads no state")
-	})
-
-	t.Run("forced metadata read still counts", func(t *testing.T) {
-		t.Parallel()
-
-		// force only nullifies balance reads; metadata still consults real state.
-		rs := NewCheckpointStore(&stubStore{
-			meta: numscriptlib.AccountsMetadata{{Account: "acc", Key: "k", Value: "v"}},
-		}, nil, true)
-
-		_, err := rs.GetAccountsMetadata(context.Background(), numscriptlib.MetadataQuery{{Account: "acc", Keys: []string{"k"}}})
-		require.NoError(t, err)
-		require.True(t, rs.MutableReadAttempted(), "metadata is read from real state even under force")
-	})
-
-	t.Run("failing balance read still counts", func(t *testing.T) {
-		t.Parallel()
-
-		balErr := errors.New("boom")
-		rs := NewCheckpointStore(&stubStore{balErr: balErr}, nil, false)
-
-		_, err := rs.GetBalances(context.Background(), numscriptlib.BalanceQuery{{Account: "acc", Asset: "COIN"}})
-		require.ErrorIs(t, err, balErr)
-		require.True(t, rs.MutableReadAttempted())
-		require.Empty(t, rs.Checkpoints(), "a failed lookup produces no checkpoint")
-	})
-
-	t.Run("failing metadata read still counts", func(t *testing.T) {
-		t.Parallel()
-
-		metaErr := errors.New("boom")
-		rs := NewCheckpointStore(&stubStore{metaErr: metaErr}, nil, false)
-
-		_, err := rs.GetAccountsMetadata(context.Background(), numscriptlib.MetadataQuery{{Account: "acc", Keys: []string{"k"}}})
-		require.ErrorIs(t, err, metaErr)
-		require.True(t, rs.MutableReadAttempted())
-	})
+			var err error
+			switch {
+			case tc.metadata:
+				source.EXPECT().Metadata("acc", "k").Return("v", true, wantErr)
+				_, err = store.GetAccountsMetadata(t.Context(), metadata)
+			case tc.force:
+				_, err = store.GetBalances(t.Context(), balances)
+			default:
+				source.EXPECT().Balance("acc", "COIN", "").Return(big.NewInt(100), wantErr)
+				_, err = store.GetBalances(t.Context(), balances)
+			}
+			require.ErrorIs(t, err, wantErr)
+			require.Equal(t, tc.attempted, values.mutableReadAttempted)
+			if tc.fails || !tc.attempted {
+				require.Empty(t, journal.Reads())
+			} else {
+				require.Len(t, journal.Reads(), 1)
+			}
+		})
+	}
 }

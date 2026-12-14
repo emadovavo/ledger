@@ -2201,13 +2201,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 
 		declareScriptCoverage(p, orderNeeds, discovered)
 
-		// Deferred planning failures keep their checkpoint-based interpreter.
-		technical := orderTechnical(order)
-		if err != nil {
-			technical.InputCheckpoints = discovered.Checkpoints
-		} else {
-			technical.PreparationReadJournal = &raftcmdpb.PreparationReadJournal{Reads: journal.Reads()}
-		}
+		orderTechnical(order).PreparationReadJournal = &raftcmdpb.PreparationReadJournal{Reads: journal.Reads()}
 
 		// For references: preload the content for the version admission observed
 		// (the discovered greatest for "latest", or the exact semver). The FSM

@@ -16,7 +16,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
-const checkpointGateScript = `
+const journalGateScript = `
 vars {
   account $src = meta(@config, "payout_account")
   monetary $amt = balance($src, USD/2)
@@ -24,29 +24,17 @@ vars {
 send $amt (source = $src destination = @merchant)
 `
 
-type checkpointGateSource struct{}
+type journalGateSource struct{}
 
-func (checkpointGateSource) Balance(_, _, _ string) (*big.Int, error)   { return big.NewInt(1000), nil }
-func (checkpointGateSource) Metadata(_, _ string) (string, bool, error) { return "treasury", true, nil }
-
-func TestNumscriptCheckpoint_MatchingPrefixHitsRealCoverageGate(t *testing.T) {
-	t.Parallel()
-
-	discovered, err := numscript.DiscoverNumscriptDependencies(
-		numscript.NewNumscriptCache(16), checkpointGateScript, nil, "test", checkpointGateSource{}, false,
-	)
-	require.NoError(t, err)
-	require.NotEmpty(t, discovered.Checkpoints)
-
-	assertNumscriptReadHitsCoverageGate(t, &raftcmdpb.OrderTechnical{InputCheckpoints: discovered.Checkpoints})
-}
+func (journalGateSource) Balance(_, _, _ string) (*big.Int, error)   { return big.NewInt(1000), nil }
+func (journalGateSource) Metadata(_, _ string) (string, bool, error) { return "treasury", true, nil }
 
 func TestPreparationReadJournal_MatchingCallHitsRealCoverageGate(t *testing.T) {
 	t.Parallel()
 
 	journal := &domain.PreparationReadJournal{}
 	_, err := numscript.DiscoverNumscriptDependenciesWithJournal(
-		numscript.NewNumscriptCache(16), checkpointGateScript, nil, "test", checkpointGateSource{}, false, journal,
+		numscript.NewNumscriptCache(16), journalGateScript, nil, "test", journalGateSource{}, false, journal,
 	)
 	require.NoError(t, err)
 	require.Len(t, journal.Reads(), 2)
@@ -91,7 +79,7 @@ func assertNumscriptReadHitsCoverageGate(t *testing.T, technical *raftcmdpb.Orde
 		Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 			Ledger: "test", Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
 				Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{
-					Script: &commonpb.Script{Plain: checkpointGateScript},
+					Script: &commonpb.Script{Plain: journalGateScript},
 				}},
 			}},
 		}},
