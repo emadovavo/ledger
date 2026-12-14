@@ -153,7 +153,7 @@ stored format, restore classification or committed-entry semantics.
 
 `AuditItem.serialized_order` stores the audit-bound bytes of the order — the
 order with its `OrderTechnical` sub-message excluded. This includes coverage
-bits, input hashes and checkpoints, the preparation read journal, the
+bits, input checkpoints, the preparation read journal, the
 preload-unavailable flag, the deferred Numscript planning marker, and the
 revert target digest. These fields are
 admission-derived execution metadata that rides in the Raft entry for the FSM apply

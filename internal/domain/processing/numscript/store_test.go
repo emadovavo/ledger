@@ -107,30 +107,19 @@ func TestStore_ScopedRejectionIsValidationError(t *testing.T) {
 	require.Equal(t, domain.ErrReasonValidation, d.Reason())
 }
 
-// TestRecordingStore_HashInjectiveOverAmbiguousMetadata pins that the
-// stale-inputs digest is injective even for attacker-controlled metadata values
-// containing the former framing delimiters (`=` / `\n`). Under the old
-// `key=value\n` text encoding, set A (one record whose value embeds the second
-// record) and set B (two records) serialized to the identical byte stream and
-// hashed the same — letting a crafted value evade stale detection. The
-// length-delimited encoding must hash them distinctly.
-func TestRecordingStore_HashInjectiveOverAmbiguousMetadata(t *testing.T) {
+func TestCheckpointStore_BindsMetadataRecordBoundaries(t *testing.T) {
 	t.Parallel()
-
-	a := &RecordingStore{
-		balanceRecords:  map[string]string{},
-		metadataRecords: map[string]string{"acct\x00\x00k1": "v\nacct\x00\x00k2=w"},
-	}
-	b := &RecordingStore{
-		balanceRecords:  map[string]string{},
-		metadataRecords: map[string]string{"acct\x00\x00k1": "v", "acct\x00\x00k2": "w"},
-	}
-
-	require.NotEqual(t, a.Hash(), b.Hash(),
-		"distinct metadata record sets that collided under key=value framing must hash distinctly")
+	a := NewCheckpointStore(NewStore(newFakeSource().withMetadata("acct", "k1", "v\nacct:k2=w").build(t), false), nil, false)
+	b := NewCheckpointStore(NewStore(newFakeSource().withMetadata("acct", "k1", "v").withMetadata("acct", "k2", "w").build(t), false), nil, false)
+	query := numscriptlib.MetadataQuery{{Account: "acct", Keys: []string{"k1", "k2"}}}
+	_, err := a.GetAccountsMetadata(t.Context(), query)
+	require.NoError(t, err)
+	_, err = b.GetAccountsMetadata(t.Context(), query)
+	require.NoError(t, err)
+	require.NotEqual(t, a.Checkpoints(), b.Checkpoints())
 }
 
-// stubStore is a minimal numscriptlib.Store implementation for RecordingStore
+// stubStore is a minimal numscriptlib.Store implementation for checkpoint
 // tests. balErr/metaErr, when set, force the corresponding lookup to fail —
 // used to prove a FAILED lookup still marks a read attempt.
 type stubStore struct {
@@ -157,28 +146,26 @@ func (s *stubStore) GetAccountsMetadata(context.Context, numscriptlib.MetadataQu
 	return s.meta, nil
 }
 
-// TestRecordingStoreMutableReadAttempted pins that MutableReadAttempted
-// reports whether the resolver delegated any balance/metadata lookup to the
-// inner store, INCLUDING a lookup that failed and so recorded no value — the
-// gap ReadNothing() cannot see, since it only reflects successfully recorded
-// values.
-func TestRecordingStoreMutableReadAttempted(t *testing.T) {
+// TestCheckpointStore_TracksFailedLookups pins that MutableReadAttempted
+// reports whether the resolver attempted a mutable read, including a failed
+// lookup that produced no checkpoint.
+func TestCheckpointStore_TracksFailedLookups(t *testing.T) {
 	t.Parallel()
 
 	t.Run("no read", func(t *testing.T) {
 		t.Parallel()
 
-		rs := NewRecordingStore(&stubStore{}, false)
+		rs := NewCheckpointStore(&stubStore{}, nil, false)
 		require.False(t, rs.MutableReadAttempted())
-		require.True(t, rs.ReadNothing())
+		require.Empty(t, rs.Checkpoints())
 	})
 
 	t.Run("successful balance read", func(t *testing.T) {
 		t.Parallel()
 
-		rs := NewRecordingStore(&stubStore{
+		rs := NewCheckpointStore(&stubStore{
 			balances: numscriptlib.Balances{{Account: "acc", Asset: "COIN", Amount: big.NewInt(100)}},
-		}, false)
+		}, nil, false)
 
 		_, err := rs.GetBalances(context.Background(), numscriptlib.BalanceQuery{{Account: "acc", Asset: "COIN"}})
 		require.NoError(t, err)
@@ -192,11 +179,11 @@ func TestRecordingStoreMutableReadAttempted(t *testing.T) {
 		// the ValueSource, so a forced balance query reads no mutable state and
 		// MUST NOT set the flag — otherwise a later deterministic failure would be
 		// misclassified as state-dependent and forwarded into an indefinite
-		// PRELOAD_UNAVAILABLE loop (EN-1557, store.go:169 finding). The stub still
-		// returns a balance, proving the gate is on force, not on the row count.
-		rs := NewRecordingStore(&stubStore{
+		// PRELOAD_UNAVAILABLE loop (EN-1557). The stub returns a row even under
+		// force, so the test exercises the force check.
+		rs := NewCheckpointStore(&stubStore{
 			balances: numscriptlib.Balances{{Account: "acc", Asset: "COIN", Amount: big.NewInt(100)}},
-		}, true)
+		}, nil, true)
 
 		_, err := rs.GetBalances(context.Background(), numscriptlib.BalanceQuery{{Account: "acc", Asset: "COIN"}})
 		require.NoError(t, err)
@@ -207,9 +194,9 @@ func TestRecordingStoreMutableReadAttempted(t *testing.T) {
 		t.Parallel()
 
 		// force only nullifies balance reads; metadata still consults real state.
-		rs := NewRecordingStore(&stubStore{
+		rs := NewCheckpointStore(&stubStore{
 			meta: numscriptlib.AccountsMetadata{{Account: "acc", Key: "k", Value: "v"}},
-		}, true)
+		}, nil, true)
 
 		_, err := rs.GetAccountsMetadata(context.Background(), numscriptlib.MetadataQuery{{Account: "acc", Keys: []string{"k"}}})
 		require.NoError(t, err)
@@ -220,19 +207,19 @@ func TestRecordingStoreMutableReadAttempted(t *testing.T) {
 		t.Parallel()
 
 		balErr := errors.New("boom")
-		rs := NewRecordingStore(&stubStore{balErr: balErr}, false)
+		rs := NewCheckpointStore(&stubStore{balErr: balErr}, nil, false)
 
 		_, err := rs.GetBalances(context.Background(), numscriptlib.BalanceQuery{{Account: "acc", Asset: "COIN"}})
 		require.ErrorIs(t, err, balErr)
 		require.True(t, rs.MutableReadAttempted())
-		require.True(t, rs.ReadNothing(), "a failed lookup records no value, so ReadNothing stays true")
+		require.Empty(t, rs.Checkpoints(), "a failed lookup produces no checkpoint")
 	})
 
 	t.Run("failing metadata read still counts", func(t *testing.T) {
 		t.Parallel()
 
 		metaErr := errors.New("boom")
-		rs := NewRecordingStore(&stubStore{metaErr: metaErr}, false)
+		rs := NewCheckpointStore(&stubStore{metaErr: metaErr}, nil, false)
 
 		_, err := rs.GetAccountsMetadata(context.Background(), numscriptlib.MetadataQuery{{Account: "acc", Keys: []string{"k"}}})
 		require.ErrorIs(t, err, metaErr)

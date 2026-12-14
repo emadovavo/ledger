@@ -191,12 +191,11 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 	var err domain.Describable
 	if isNumscript {
 		producer := &numscriptPostingProducer{
-			cache:                ctx.NumscriptCache,
-			ledgerName:           ledger,
-			assetCache:           ctx.AssetCache,
-			inputsResolutionHash: ctx.InputsResolutionHash,
-			inputCheckpoints:     ctx.InputCheckpoints,
-			preparationReads:     ctx.PreparationReads,
+			cache:            ctx.NumscriptCache,
+			ledgerName:       ledger,
+			assetCache:       ctx.AssetCache,
+			inputCheckpoints: ctx.InputCheckpoints,
+			preparationReads: ctx.PreparationReads,
 		}
 		result, err = producer.produceExecution(s, ledger, force, script)
 	} else {

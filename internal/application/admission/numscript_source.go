@@ -152,9 +152,8 @@ func (b *batchEffects) mergeDiscovery(deltas map[domain.VolumeKey]*big.Int, meta
 // writes (EN-1406 P1-1).
 //
 // Absent volumes resolve to a zero balance (a fresh account); absent metadata
-// resolves to "not present". These reads are recorded by the resolver's
-// RecordingStore and hashed into the order's inputs_resolution_hash so the FSM
-// can detect any value that changed before apply.
+// resolves to "not present". The resolver binds these observations in checkpoints
+// or the preparation journal so the FSM can detect changes before apply.
 type admissionValueSource struct {
 	admission  *Admission
 	ledgerName string

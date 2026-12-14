@@ -105,7 +105,7 @@ checks repeated values through the per-order gated Scope before the next
 dependent query. A changed metadata value returns retryable stale
 before resolution can follow it to an undeclared account. With matching
 checkpoints, a later coverage miss is a genuine under-declaration and remains
-fatal. Older orders retain their aggregate-hash path on replay. A fixed,
+fatal. A fixed,
 always-declared key such as a revert target uses its own digest check.
 
 Rejecting on mismatch is not the same as tolerating an under-declaration. A coverage miss must stay what [coverage-gate.md](coverage-gate.md) says it is — an admission bug — so the checkpoint check runs *before* the gate can fire for this cause, and never in place of it.
@@ -151,7 +151,7 @@ executes through the covered scope. Both journal rejections discard staged
 writes and leave audit and idempotency outcomes untouched.
 
 The proposal capability and the per-order field select this verifier.
-Unmarked entries retain their checkpoint or aggregate-hash verification.
+Unmarked entries retain checkpoint verification.
 Deferred planning failures retain the checkpoints used to replan at apply.
 An unresolved library selector retains the order's expected-absence
 declaration.

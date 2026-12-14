@@ -153,32 +153,18 @@ send $amt (source = $src destination = @merchant)`
 	if parseErr != nil {
 		b.Fatal(parseErr)
 	}
-	for _, mode := range []string{"aggregate_hash", "distinct_inputs"} {
-		b.Run(mode, func(b *testing.B) {
-			b.ReportAllocs()
-			for range b.N {
-				store := NewStore(checkpointBenchmarkSource{}, false)
-				var resolver numscriptlib.Store
-				if mode == "aggregate_hash" {
-					recording := NewRecordingStore(store, false)
-					resolver = recording
-					_, resolveErr := SafeResolveDependencies(parsed, context.Background(), nil, resolver)
-					if resolveErr != nil {
-						b.Fatal(resolveErr)
-					}
-					_ = recording.Hash()
-				} else {
-					checkpointing := NewCheckpointStore(store, nil, false)
-					resolver = checkpointing
-					_, resolveErr := SafeResolveDependencies(parsed, context.Background(), nil, resolver)
-					if resolveErr != nil {
-						b.Fatal(resolveErr)
-					}
-					_ = checkpointing.Checkpoints()
-				}
+	b.Run("distinct_inputs", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			store := NewStore(checkpointBenchmarkSource{}, false)
+			checkpointing := NewCheckpointStore(store, nil, false)
+			_, err := SafeResolveDependencies(parsed, context.Background(), nil, checkpointing)
+			if err != nil {
+				b.Fatal(err)
 			}
-		})
-	}
+			_ = checkpointing.Checkpoints()
+		}
+	})
 }
 
 // BenchmarkResolutionBindingCardinality measures the admission resolution path
@@ -201,39 +187,23 @@ func BenchmarkResolutionBindingCardinality(b *testing.B) {
 			if err != nil {
 				b.Fatal(err)
 			}
-			for _, mode := range []string{"aggregate_hash", "checkpoints"} {
-				b.Run(fmt.Sprintf("count=%d/repeated=%t/%s", count, repeated, mode), func(b *testing.B) {
-					b.ReportAllocs()
-					for range b.N {
-						store := NewStore(checkpointBenchmarkSource{}, false)
-						if mode == "aggregate_hash" {
-							recording := NewRecordingStore(store, false)
-							_, err := SafeResolveDependencies(parsed, context.Background(), nil, recording)
-							if err != nil {
-								b.Fatal(err)
-							}
-							order := &raftcmdpb.Order{Technical: &raftcmdpb.OrderTechnical{InputsResolutionHash: recording.Hash()}}
-							encoded, marshalErr := order.MarshalVT()
-							if marshalErr != nil {
-								b.Fatal(marshalErr)
-							}
-							b.ReportMetric(float64(len(encoded)), "technical-bytes")
-						} else {
-							checkpoints := NewCheckpointStore(store, nil, false)
-							_, err := SafeResolveDependencies(parsed, context.Background(), nil, checkpoints)
-							if err != nil {
-								b.Fatal(err)
-							}
-							order := &raftcmdpb.Order{Technical: &raftcmdpb.OrderTechnical{InputCheckpoints: checkpoints.Checkpoints()}}
-							encoded, marshalErr := order.MarshalVT()
-							if marshalErr != nil {
-								b.Fatal(marshalErr)
-							}
-							b.ReportMetric(float64(len(encoded)), "technical-bytes")
-						}
+			b.Run(fmt.Sprintf("count=%d/repeated=%t/checkpoints", count, repeated), func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					store := NewStore(checkpointBenchmarkSource{}, false)
+					checkpoints := NewCheckpointStore(store, nil, false)
+					_, err := SafeResolveDependencies(parsed, context.Background(), nil, checkpoints)
+					if err != nil {
+						b.Fatal(err)
 					}
-				})
-			}
+					order := &raftcmdpb.Order{Technical: &raftcmdpb.OrderTechnical{InputCheckpoints: checkpoints.Checkpoints()}}
+					encoded, marshalErr := order.MarshalVT()
+					if marshalErr != nil {
+						b.Fatal(marshalErr)
+					}
+					b.ReportMetric(float64(len(encoded)), "technical-bytes")
+				}
+			})
 		}
 	}
 }

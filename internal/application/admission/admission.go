@@ -1939,7 +1939,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 		// (matchOrderSkip), so that order applies NO state change. Admission must
 		// mirror that decision here — a predecessor predicted to skip contributes
 		// nothing to the batch overlay, or a later Numscript's
-		// inputs_resolution_hash would embed the phantom effects of an order the
+		// input verification would bind the phantom effects of an order the
 		// FSM actually dropped and be rejected STALE_INPUTS_RESOLUTION forever
 		// (EN-1406). The prediction is a pure function of the order plus the
 		// resolved batch state layered over Pebble.
@@ -2208,7 +2208,6 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 		// Deferred planning failures keep their checkpoint-based interpreter.
 		// Successfully planned orders can use the exact read journal instead.
 		technical := orderTechnical(order)
-		technical.InputsResolutionHash = nil
 		if journal == nil || err != nil {
 			technical.InputCheckpoints = discovered.Checkpoints
 		} else {

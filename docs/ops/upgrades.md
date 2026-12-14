@@ -330,8 +330,9 @@ dependency. A metadata shift that redirects a balance read returns retryable
 `STALE_INPUTS_RESOLUTION`; RC.6 classifies the same coverage miss as fatal.
 Schema 4 requires the fresh-storage cutover for RC.7. Stop
 every RC.6 voter, retain its data and WAL volumes only for rollback, and start
-RC.7 on separate empty volumes. RC.7 neither replays the RC.6 aggregate-hash
-orders nor resumes from the RC.6 volumes. A rollback resumes the untouched
+RC.7 on separate empty volumes. RC.7 reserves the former
+`OrderTechnical.inputs_resolution_hash` field.
+The RC.6 WAL stays with the RC.6 volumes. A rollback resumes the untouched
 RC.6 cluster after stopping RC.7 and loses any writes made on RC.7.
 Clients can retry a stale response against the upgraded cluster; no request
 shape or service protocol revision changes.
@@ -1180,8 +1181,7 @@ and starts a separate RC.7 Cluster with a new cluster ID and fresh PVC UIDs in
 another namespace. It verifies new writes on every RC.7 voter, a completed
 backup, and restoration of that backup into another empty namespace. It does
 not replay RC.6 Raft state under RC.7 or claim that RC.6 data was migrated.
-Focused FSM tests of the historical aggregate-hash path remain separate from
-this cutover test.
+Focused FSM tests cover checkpointed proposals and replay from audit business intent.
 
 Each transition uses a published source and a locally built target:
 

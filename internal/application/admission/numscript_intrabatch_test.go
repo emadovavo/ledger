@@ -477,7 +477,6 @@ func TestResolveScripts_IntraBatchNumscriptExactReference(t *testing.T) {
 	require.True(t, needs.Has(dal.SubAttrNumscriptContent,
 		domain.NumscriptEntryKey{LedgerName: testLedgerName, Name: "pay", Version: "1.0.0"}.Bytes()))
 	require.False(t, needs.Has(dal.SubAttrVolume, destKey.Bytes()), "an unresolved script has no dependencies to plan")
-	require.Nil(t, bare[0].GetTechnical().GetInputsResolutionHash())
 	require.Equal(t, []plan.AbsentKey{absentKey(dal.SubAttrNumscriptContent,
 		domain.NumscriptEntryKey{LedgerName: testLedgerName, Name: "pay", Version: "1.0.0"}.Bytes())}, perOrder[0].Absent)
 	require.Equal(t, "1.0.0", createTxOf(bare[0]).GetNumscriptReference().GetVersion())
@@ -563,7 +562,6 @@ func TestResolveScripts_MissingNumscriptReferenceDeclaresFSMReads(t *testing.T) 
 				require.Equal(t, []plan.AbsentKey{want}, perOrder[0].Absent)
 				require.Empty(t, needs.Absent, "absences are bound to the order, not the aggregate")
 				require.False(t, batch[0].GetTechnical().GetPreloadUnavailable())
-				require.Nil(t, batch[0].GetTechnical().GetInputsResolutionHash())
 			})
 		}
 	}

@@ -33,8 +33,7 @@ length-delimited key/value fields, and stores the first eight bytes of XXH3-128 
 against the local map and stores no additional digest. Apply repeats the
 resolution through the coverage-gated cache, compares each checkpoint before
 the next dependent query, and rejects a mismatch as
-`STALE_INPUTS_RESOLUTION`. Historical orders keep their existing aggregate-hash path. New orders do not
-carry the old aggregate hash. The checkpoint field is technical state, excluded
+`STALE_INPUTS_RESOLUTION`. The checkpoint field is technical state, excluded
 from audit and idempotency business-intent hashes.
 
 ## Alternatives considered
@@ -70,9 +69,7 @@ established by these tests.
 The new Raft technical field does not change the published gRPC service wire
 contract. It does change apply behavior: old and new voters can classify the
 same shifted order differently. The existing mandatory stopped-upgrade
-boundary for this change must therefore remain in place. Old persisted orders
-continue to decode and use their historical apply path; the new checkpoint
-format is admitted only after the boundary.
+boundary for this change must therefore remain in place. The new checkpoint format is admitted after the boundary.
 
 ## Cost and validation
 
@@ -111,11 +108,12 @@ selecting a production limit.
 Regression coverage must show metadata redirect returning stale before an
 undeclared balance read, matching checkpoints followed by genuine
 under-declaration remaining fatal, absent metadata being bound, repeated
-reads adding no checkpoint, and historical orders retaining their path. The
+reads adding no checkpoint, and replay of an unmarked checkpointed order. The
 affected Numscript, processing, and admission tests and focused race tests
 passed in the experimental branch. The independent RC.7 signing schema-4
 change selects a full stop and fresh-storage cutover instead of a restart on
 RC.6 volumes. Its release gate proves that the ordinary image upgrade is
 rejected and that the fresh cluster starts and writes after all RC.6 voters
-stop. Focused aggregate-hash replay tests remain relevant to the code, but
-the cutover does not migrate or replay RC.6 orders.
+stop. The cutover leaves the RC.6 WAL with the RC.6 volumes and reserves the
+former aggregate-hash field in RC.7. Historical benchmark measurements used
+the aggregate-hash implementation available before this removal.

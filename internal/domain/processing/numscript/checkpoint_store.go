@@ -69,8 +69,8 @@ func (s *CheckpointStore) GetBalances(ctx context.Context, query numscriptlib.Ba
 	if err != nil {
 		return nil, err
 	}
-	// NewStore returns one row per query item, in query order. RecordingStore
-	// forwards that order unchanged. A mismatch is an invalid adapter result.
+	// NewStore returns one row per query item, in query order.
+	// A mismatch is an invalid adapter result.
 	if len(rows) != len(query) {
 		return nil, &domain.ErrInvalidExecutionPlan{Reason_: "Numscript balance query returned the wrong row count"}
 	}
@@ -96,6 +96,14 @@ func (s *CheckpointStore) GetBalances(ctx context.Context, query numscriptlib.Ba
 
 	return rows, nil
 }
+
+// metadataAbsentSentinel marks a metadata key the resolver asked for but the
+// store had no value for. Absence is part of the resolution input: a key that
+// gains a value between admission and apply must invalidate the resolution, so
+// an admission-time "absent" must hash differently from an apply-time value.
+// The leading NUL cannot collide with a real stored value (metadata values are
+// validated NUL-free before storage).
+const metadataAbsentSentinel = "\x00absent"
 
 func (s *CheckpointStore) GetAccountsMetadata(ctx context.Context, query numscriptlib.MetadataQuery) (numscriptlib.AccountsMetadata, error) {
 	s.readAttempted = true
