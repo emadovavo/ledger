@@ -59,6 +59,9 @@ type Context struct {
 	InputsResolutionHash []byte
 	// InputCheckpoints chain sorted batches of admission's new inputs.
 	InputCheckpoints [][]byte
+	// PreparationReads verifies this order's exact preparation reads when the
+	// proposal and the order both declare the journal format.
+	PreparationReads *domain.PreparationReadJournal
 
 	// RevertTargetDigest is the admission-derived digest of what the revert
 	// target looked like when admission declared THIS order's volume coverage
@@ -609,6 +612,16 @@ func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Co
 	ctx.RevertTargetDigest = order.GetTechnical().GetRevertTargetDigest()
 	ctx.PreloadUnavailable = order.GetTechnical().GetPreloadUnavailable()
 	ctx.NumscriptPlanningFailed = order.GetTechnical().GetNumscriptPlanningFailed()
+	ctx.PreparationReads = nil
+	if journal := order.GetTechnical().GetPreparationReadJournal(); journal != nil && !ctx.auditReplay {
+		if !ctx.hasCapability(capabilities.PreparationReadJournal) ||
+			!capabilities.Requires(capabilities.PreparationReadJournal, order) ||
+			ctx.PreloadUnavailable || ctx.NumscriptPlanningFailed ||
+			len(ctx.InputsResolutionHash) != 0 || len(ctx.InputCheckpoints) != 0 {
+			return nil, &domain.ErrInvalidExecutionPlan{Reason_: "preparation journal has an incompatible proposal or order"}
+		}
+		ctx.PreparationReads = domain.VerifyPreparationReads(journal.GetReads())
+	}
 	// Reset per-apply fields — only processApply/processMirrorIngest set them.
 	ctx.Boundaries = nil
 	ctx.LedgerInfo = nil

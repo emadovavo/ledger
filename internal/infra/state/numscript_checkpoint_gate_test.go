@@ -11,6 +11,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/domain/processing/numscript"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
+	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -38,6 +39,27 @@ func TestNumscriptCheckpoint_MatchingPrefixHitsRealCoverageGate(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, discovered.Checkpoints)
 
+	assertNumscriptReadHitsCoverageGate(t, &raftcmdpb.OrderTechnical{InputCheckpoints: discovered.Checkpoints}, nil)
+}
+
+func TestPreparationReadJournal_MatchingCallHitsRealCoverageGate(t *testing.T) {
+	t.Parallel()
+
+	journal := &domain.PreparationReadJournal{}
+	_, err := numscript.DiscoverNumscriptDependenciesWithJournal(
+		numscript.NewNumscriptCache(16), checkpointGateScript, nil, "test", checkpointGateSource{}, false, journal,
+	)
+	require.NoError(t, err)
+	require.Len(t, journal.Reads(), 2)
+
+	assertNumscriptReadHitsCoverageGate(t, &raftcmdpb.OrderTechnical{
+		PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: journal.Reads()},
+	}, []uint32{uint32(capabilities.PreparationReadJournal)})
+}
+
+func assertNumscriptReadHitsCoverageGate(t *testing.T, technical *raftcmdpb.OrderTechnical, requiredCapabilities []uint32) {
+	t.Helper()
+
 	machine, _, _ := newTestMachine(t)
 	machine.writeSet.Reset(&commonpb.Timestamp{Data: 1})
 	ledgerKey := domain.LedgerKey{Name: "test"}
@@ -57,7 +79,8 @@ func TestNumscriptCheckpoint_MatchingPrefixHitsRealCoverageGate(t *testing.T) {
 		executionPlan.Attributes = append(executionPlan.Attributes, declareTestPlan(id, declaration.kind))
 	}
 	bits := []byte{0b111}
-	scope, err := NewScopeFactory(machine.writeSet, executionPlan, machine.logger, machine.preloadMissCounter, 42).NewScope(bits)
+	factory := NewScopeFactory(machine.writeSet, executionPlan, machine.logger, machine.preloadMissCounter, 42)
+	scope, err := factory.NewScope(bits)
 	require.NoError(t, err)
 	scope.Ledgers().Put(ledgerKey, &commonpb.LedgerInfo{Id: 1, Name: "test"})
 	scope.Boundaries().Put(boundaryKey, &raftcmdpb.LedgerBoundaries{})
@@ -73,9 +96,14 @@ func TestNumscriptCheckpoint_MatchingPrefixHitsRealCoverageGate(t *testing.T) {
 				}},
 			}},
 		}},
-		Technical: &raftcmdpb.OrderTechnical{InputCheckpoints: discovered.Checkpoints},
+		Technical: technical,
 	}
-	_, err = processor.ProcessOrder(order, scope)
+	if len(requiredCapabilities) == 0 {
+		_, err = processor.ProcessOrder(order, scope)
+	} else {
+		order.Technical.CoverageBits = bits
+		_, err = processor.ProcessOrders([]*raftcmdpb.Order{order}, factory, machine.writeSet, requiredCapabilities)
+	}
 	var miss *ErrCoverageMiss
 	require.ErrorAs(t, err, &miss)
 	require.Equal(t, "volumes", miss.Attribute)

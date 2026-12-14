@@ -126,7 +126,7 @@ func resolveHashFor(t *testing.T, admission *Admission, overlay *bulkOverlay, or
 
 	needs, perOrder, err := admission.extractPreloadNeeds(context.Background(), orders, overlay)
 	require.NoError(t, err)
-	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrder, false))
+	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrder, false, false))
 
 	checkpoints := orders[idx].GetTechnical().GetInputCheckpoints()
 	if len(checkpoints) == 0 {
@@ -152,7 +152,7 @@ send [USD/2 100] (source = $src destination = @merchant)`
 		overlay := newBulkOverlay()
 		needs, perOrder, err := admission.extractPreloadNeeds(context.Background(), orders, overlay)
 		require.NoError(t, err)
-		require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrder, false))
+		require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrder, false, false))
 		require.NotEmpty(t, order.GetTechnical().GetInputCheckpoints())
 		require.True(t, needs.Has(dal.SubAttrVolume, domain.NewVolumeKey(testLedgerName, account, "USD/2", "").Bytes()))
 
@@ -253,7 +253,7 @@ send [USD/2 5] (source = @world destination = $dst)
 	overlay := newBulkOverlay()
 	needs, perOrder, err := admission.extractPreloadNeeds(context.Background(), batch, overlay)
 	require.NoError(t, err)
-	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), batch, overlay, needs, perOrder, false))
+	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), batch, overlay, needs, perOrder, false, false))
 
 	// The dependent order's meta() resolved to ib:resolved, so that destination
 	// volume must have been preloaded — proving admission saw order 0's write.
@@ -274,7 +274,7 @@ send [USD/2 1] (source = @world destination = @posting:only)
 	overlay := newBulkOverlay()
 	needs, perOrder, err := admission.extractPreloadNeeds(context.Background(), orders, overlay)
 	require.NoError(t, err)
-	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrder, false))
+	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrder, false, false))
 	key := domain.AccountKey{LedgerName: testLedgerName, Account: "meta:only"}.Bytes()
 	require.True(t, needs.Has(dal.SubAttrAccountIncarnation, key))
 	require.True(t, perOrder[0].Has(dal.SubAttrAccountIncarnation, key))
@@ -366,7 +366,7 @@ send [USD/2 5] (source = @world destination = $dst)
 	overlay := newBulkOverlay()
 	needs, perOrder, err := admission.extractPreloadNeeds(context.Background(), batch, overlay)
 	require.NoError(t, err)
-	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), batch, overlay, needs, perOrder, false))
+	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), batch, overlay, needs, perOrder, false, false))
 
 	// meta() resolved to am:resolved, so that destination volume must have been
 	// discovered — proving admission saw the preceding AddMetadata write.
@@ -404,7 +404,7 @@ send [USD/2 1] (source = @world destination = $dst)
 	okOverlay := newBulkOverlay()
 	needs, perOrder, err := admission.extractPreloadNeeds(context.Background(), okBatch, okOverlay)
 	require.NoError(t, err)
-	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), okBatch, okOverlay, needs, perOrder, false))
+	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), okBatch, okOverlay, needs, perOrder, false, false))
 
 	// A preceding DeleteMetadata tombstones the key: the dependent meta() now
 	// resolves absent and discovery fails.
@@ -421,7 +421,7 @@ send [USD/2 1] (source = @world destination = $dst)
 	needs, perOrder, err = admission.extractPreloadNeeds(context.Background(), delBatch, delOverlay)
 	require.NoError(t, err)
 
-	err = admission.resolveScriptsAndEnrichNeeds(context.Background(), delBatch, delOverlay, needs, perOrder, false)
+	err = admission.resolveScriptsAndEnrichNeeds(context.Background(), delBatch, delOverlay, needs, perOrder, false, false)
 	require.Error(t, err, "a preceding same-batch delete must make the dependent meta() resolve absent and fail discovery")
 
 	var businessErr *domain.BusinessError
@@ -448,7 +448,7 @@ func TestResolveScripts_IntraBatchNumscriptExactReference(t *testing.T) {
 	batch := []*raftcmdpb.Order{referenceOrder(testLedgerName, "pay", "1.0.0")}
 	needs, perOrder, err := admission.extractPreloadNeeds(context.Background(), batch, overlay)
 	require.NoError(t, err)
-	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), batch, overlay, needs, perOrder, false))
+	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), batch, overlay, needs, perOrder, false, false))
 
 	// The referenced script's destination was discovered, so its content resolved
 	// from the overlay.
@@ -473,7 +473,7 @@ func TestResolveScripts_IntraBatchNumscriptExactReference(t *testing.T) {
 
 	// The FSM owns that refusal: the order is forwarded with the content key
 	// covered so apply resolves it as absent.
-	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), bare, bareOverlay, needs, perOrder, false))
+	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), bare, bareOverlay, needs, perOrder, false, false))
 	require.True(t, needs.Has(dal.SubAttrNumscriptContent,
 		domain.NumscriptEntryKey{LedgerName: testLedgerName, Name: "pay", Version: "1.0.0"}.Bytes()))
 	require.False(t, needs.Has(dal.SubAttrVolume, destKey.Bytes()), "an unresolved script has no dependencies to plan")
@@ -517,7 +517,7 @@ func TestResolveScripts_ReferenceSeesOnlyEarlierSaves(t *testing.T) {
 			require.NoError(t, err)
 			needs, perOrder, err := admission.extractPreloadNeeds(t.Context(), batch, overlay)
 			require.NoError(t, err)
-			require.NoError(t, admission.resolveScriptsAndEnrichNeeds(t.Context(), batch, overlay, needs, perOrder, false))
+			require.NoError(t, admission.resolveScriptsAndEnrichNeeds(t.Context(), batch, overlay, needs, perOrder, false, false))
 
 			require.Equal(t, tc.absent, perOrder[refIdx].Absent)
 			require.Equal(t, tc.saveFirst, needs.Has(dal.SubAttrVolume, destKey.Bytes()),
@@ -544,7 +544,7 @@ func TestResolveScripts_MissingNumscriptReferenceDeclaresFSMReads(t *testing.T) 
 				overlay := newBulkOverlay()
 				needs, perOrder, err := admission.extractPreloadNeeds(context.Background(), batch, overlay)
 				require.NoError(t, err)
-				require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), batch, overlay, needs, perOrder, keyed))
+				require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), batch, overlay, needs, perOrder, keyed, false))
 
 				pointerKey := domain.NumscriptVersionKey{LedgerName: testLedgerName, Name: "missing"}.Bytes()
 				contentKey := domain.NumscriptEntryKey{LedgerName: testLedgerName, Name: "missing", Version: version}.Bytes()

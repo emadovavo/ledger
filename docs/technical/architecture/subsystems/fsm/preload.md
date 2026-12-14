@@ -98,7 +98,8 @@ An observation can be wrong by the time apply runs. Admission reads the local st
 
 Re-deriving from an already-declared key is what keeps this from widening the read horizon: a revert's `TransactionState` is declared unconditionally by `addTransactionTargetNeeds`, so the comparison needs no new coverage and always runs before the volume reads.
 
-New Numscript orders bind resolved inputs as chained `input_checkpoints`
+Numscript orders using checkpoint verification bind resolved inputs as chained
+`input_checkpoints`
 when a query batch adds a distinct input. Apply compares each new digest and
 checks repeated values through the per-order gated Scope before the next
 dependent query. A changed metadata value returns retryable stale
@@ -128,6 +129,32 @@ func SubmitTechnical(
 ```
 
 in `internal/infra/plan/submit_technical.go`. It never inspects the command body — the caller supplies the `WriteOperation` slice, coverage included, along with an `identity` string used in error messages. Callers whose apply path performs no cache-keyed reads pass an empty `Coverage` (or a nil one). `SubmitTechnical` owns the shared lifecycle that the bootstrap technical proposals and the events emitter's cursor updates used to duplicate: per-attempt reset of `Id`/`PredictedIndex`/`ExecutionPlan`, `Build`/`Run` with coercive loader release, Raft-acceptance and FSM-apply waits, and a bounded retry of `domain.ErrStaleProposal` up to `maxTechnicalStaleRetries` (5) before giving up. The two production triggers are `bootstrap.proposeTechnical` (`internal/bootstrap/propose_technical.go`) and `events.Emitter.proposeSinkUpdate` (`internal/application/events/emitter.go`), both thin wrappers that stamp their caller `identity` and delegate here. Note the package: the stale sentinel lives in `internal/domain`. The `plan` package exports no `ErrStaleProposal` — its own errors are `ErrCacheHorizonExceeded`, `ErrMarshalProposal` and `ErrAcquireProposalGuard`.
+
+### Ordered preparation reads
+
+After `PreparationReadJournal` activates, successfully prepared inline and
+library Numscript orders carry `OrderTechnical.preparation_read_journal`.
+Admission records the library selector reads followed by each balance and
+metadata read in dependency resolution, including repeated calls. Library
+resolution uses only saves earlier in the batch. The journal stores separate
+16-byte BLAKE3 fingerprints of the typed key and its observed value. It
+distinguishes absence from a present empty value. An empty journal represents
+a completed preparation with zero reads.
+
+The FSM starts verification after idempotency lookup and the ledger and
+transaction-reference checks. It compares call identity before lookup and the
+observation before returning the value to the resolver. A different call or an
+incomplete sequence is `INVALID_EXECUTION_PLAN`. A changed observation is
+`STALE_INPUTS_RESOLUTION`, including a changed `latest` pointer. Each lookup
+still traverses the coverage gate. After the journal is consumed, the VM
+executes through the covered scope. Both journal rejections discard staged
+writes and leave audit and idempotency outcomes untouched.
+
+The proposal capability and the per-order field select this verifier.
+Unmarked entries retain their checkpoint or aggregate-hash verification.
+Deferred planning failures retain the checkpoints used to replan at apply.
+An unresolved library selector retains the order's expected-absence
+declaration.
 
 ## Layers 2 and 3 — resolution and loading (typed)
 

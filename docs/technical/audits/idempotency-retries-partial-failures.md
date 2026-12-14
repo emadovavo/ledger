@@ -54,6 +54,12 @@ Evidence must show both directions: the earlier rejection wins and replays, and
 a gap after successful orders discards their effects, leaves no audit or
 idempotency row and lets a re-admitted retry under the same key execute.
 
+Check the same replay precedence with a Numscript preparation journal.
+A retry prepared after journal activation must replay a live result from an
+unmarked proposal. A malformed journal presented under that key must be
+irrelevant. Under a free key it must reject the order without audit or a
+retained failure when processing reaches the mismatched read.
+
 ## Prepared-query ID target changes (EN-2601)
 
 New prepared-query updates carry their target explicitly. A retry of the same

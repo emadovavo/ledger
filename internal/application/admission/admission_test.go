@@ -1032,7 +1032,7 @@ func TestExtractNeededVolumes_Numscript(t *testing.T) {
 		overlay := newBulkOverlay()
 		needs, perOrderNeeds, err := admission.extractPreloadNeeds(context.Background(), orders, newBulkOverlay())
 		require.NoError(t, err)
-		require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrderNeeds, false))
+		require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrderNeeds, false, false))
 
 		// Both source and destination volumes are preloaded from numscript
 		require.Equal(t, 2, needs.Count(dal.SubAttrVolume), "numscript emulation should discover all volumes")
@@ -1084,7 +1084,7 @@ func TestExtractNeededVolumes_Numscript(t *testing.T) {
 		overlay := newBulkOverlay()
 		needs, perOrderNeeds, err := admission.extractPreloadNeeds(context.Background(), orders, newBulkOverlay())
 		require.NoError(t, err)
-		require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrderNeeds, false))
+		require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrderNeeds, false, false))
 
 		// Force=true no longer skips volume extraction - all volumes are preloaded
 		require.Equal(t, 2, needs.Count(dal.SubAttrVolume), "force=true should still extract numscript volumes")
@@ -1147,7 +1147,7 @@ func TestExtractNeededVolumes_Numscript(t *testing.T) {
 
 		needs, perOrderNeeds, err := admission.extractPreloadNeeds(context.Background(), orders, newBulkOverlay())
 		require.NoError(t, err)
-		require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrderNeeds, false))
+		require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrderNeeds, false, false))
 
 		require.True(t, needs.Has(dal.SubAttrVolume, domain.VolumeKey{
 			AccountKey: domain.AccountKey{LedgerName: "test-ledger", Account: "users:alice"},
@@ -1190,7 +1190,7 @@ func TestExtractNeededVolumes_Numscript(t *testing.T) {
 		needs, perOrderNeeds, err := admission.extractPreloadNeeds(context.Background(), orders, newBulkOverlay())
 		require.NoError(t, err)
 
-		err = admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrderNeeds, false)
+		err = admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrderNeeds, false, false)
 		require.Error(t, err)
 
 		var businessErr *domain.BusinessError
@@ -1245,7 +1245,7 @@ func TestExtractNeededVolumes_Numscript(t *testing.T) {
 		needs, perOrderNeeds, err := admission.extractPreloadNeeds(context.Background(), orders, newBulkOverlay())
 		require.NoError(t, err)
 
-		err = admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrderNeeds, false)
+		err = admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrderNeeds, false, false)
 		require.Error(t, err)
 
 		var businessErr *domain.BusinessError
@@ -1310,7 +1310,7 @@ func TestExtractNeededVolumes_Numscript(t *testing.T) {
 		require.NoError(t, err)
 
 		// hasIdempotencyKey = true → forward instead of fail-fast.
-		err = admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrderNeeds, true)
+		err = admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrderNeeds, true, false)
 		require.NoError(t, err)
 		require.True(t, orders[0].GetTechnical().GetPreloadUnavailable(),
 			"a forwarded order must be marked preload_unavailable for the FSM guard")
@@ -1351,7 +1351,7 @@ func TestExtractNeededVolumes_Numscript(t *testing.T) {
 		require.NoError(t, err)
 
 		// hasIdempotencyKey = true, but the cause is definitive → terminal.
-		err = admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrderNeeds, true)
+		err = admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrderNeeds, true, false)
 		require.Error(t, err)
 
 		var parseErr *domain.ErrNumscriptParse

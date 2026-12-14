@@ -105,11 +105,18 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 		version := ref.GetVersion()
 
 		if version == "latest" {
+			read, readErr := ctx.PreparationReads.Begin(domain.PreparationReadNumscriptVersion, domain.NumscriptVersionKey{LedgerName: ledger, Name: name})
+			if readErr != nil {
+				return nil, readErr
+			}
 			greatest, gErr := s.GetNumscriptLatestVersion(ledger, name)
 			if gErr != nil {
 				return nil, domain.StoreFailure(fmt.Sprintf("resolving latest numscript %q", name), gErr)
 			}
 
+			if err := read.Observe(greatest, greatest != ""); err != nil {
+				return nil, err
+			}
 			if greatest == "" {
 				return nil, &domain.ErrNumscriptNotFound{Name: name}
 			}
@@ -119,22 +126,33 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 			// save committed first), that content key is not covered — reject as
 			// stale so the retry re-plans against the new greatest. An expected
 			// race, so it is probed without recording a coverage miss.
-			if !s.IsCovered(dal.SubAttrNumscriptContent, domain.NumscriptEntryKey{LedgerName: ledger, Name: name, Version: greatest}) {
+			if ctx.PreparationReads == nil && !s.IsCovered(dal.SubAttrNumscriptContent, domain.NumscriptEntryKey{LedgerName: ledger, Name: name, Version: greatest}) {
 				return nil, domain.ErrStaleProposal
 			}
 
 			version = greatest
 		}
 
+		read, readErr := ctx.PreparationReads.Begin(domain.PreparationReadNumscriptContent, domain.NumscriptEntryKey{LedgerName: ledger, Name: name, Version: version})
+		if readErr != nil {
+			return nil, readErr
+		}
 		info, err := s.ResolveNumscriptContent(ledger, name, version)
 		if err != nil {
 			return nil, domain.StoreFailure(fmt.Sprintf("resolving numscript %q v%s", name, version), err)
 		}
 
 		if info == nil {
+			if err := read.Observe("", false); err != nil {
+				return nil, err
+			}
+
 			return nil, &domain.ErrNumscriptNotFound{Name: name, Version: version}
 		}
 
+		if err := read.Observe(info.GetContent(), true); err != nil {
+			return nil, err
+		}
 		script = &commonpb.Script{
 			Plain: info.GetContent(),
 			Vars:  ref.GetVars(),
@@ -178,6 +196,7 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 			assetCache:           ctx.AssetCache,
 			inputsResolutionHash: ctx.InputsResolutionHash,
 			inputCheckpoints:     ctx.InputCheckpoints,
+			preparationReads:     ctx.PreparationReads,
 		}
 		result, err = producer.produceExecution(s, ledger, force, script)
 	} else {

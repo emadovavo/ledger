@@ -78,7 +78,21 @@ func DiscoverNumscriptDependencies(
 	source ValueSource,
 	force bool,
 ) (*DiscoveryResult, error) {
-	return discoverNumscriptDependencies(cache, script, vars, ledgerName, source, force, nil)
+	return DiscoverNumscriptDependenciesWithJournal(cache, script, vars, ledgerName, source, force, nil)
+}
+
+// DiscoverNumscriptDependenciesWithJournal also records the exact reads made
+// by dependency resolution. The speculative VM run uses the original source.
+func DiscoverNumscriptDependenciesWithJournal(
+	cache *NumscriptCache,
+	script string,
+	vars map[string]string,
+	ledgerName string,
+	source ValueSource,
+	force bool,
+	journal *domain.PreparationReadJournal,
+) (*DiscoveryResult, error) {
+	return discoverNumscriptDependencies(cache, script, vars, ledgerName, source, force, nil, journal)
 }
 
 // RediscoverNumscriptDependencies repeats a discovery whose inputs admission
@@ -98,7 +112,7 @@ func RediscoverNumscriptDependencies(
 		expected = [][]byte{}
 	}
 
-	return discoverNumscriptDependencies(cache, script, vars, ledgerName, source, force, expected)
+	return discoverNumscriptDependencies(cache, script, vars, ledgerName, source, force, expected, nil)
 }
 
 func discoverNumscriptDependencies(
@@ -109,6 +123,7 @@ func discoverNumscriptDependencies(
 	source ValueSource,
 	force bool,
 	expected [][]byte,
+	journal *domain.PreparationReadJournal,
 ) (*DiscoveryResult, error) {
 	entry := cache.getOrParseEntry(script)
 	if entry.script.err != nil {
@@ -120,7 +135,7 @@ func discoverNumscriptDependencies(
 	variablesMap := make(numscriptlib.VariablesMap, len(vars))
 	maps.Copy(variablesMap, vars)
 
-	checkpointing := NewCheckpointStore(NewStore(source, force), expected, force)
+	checkpointing := NewCheckpointStore(NewStore(WithPreparationReads(source, ledgerName, journal), force), expected, force)
 
 	resolved, err := SafeResolveDependencies(parsed, context.Background(), variablesMap, checkpointing)
 	if err != nil {

@@ -97,6 +97,15 @@ not by itself a confirmed defect: demonstrate a reachable operation and the
 incorrect rejection, mutation, or cross-node result. Conversely, one passing
 test cannot prove registry exhaustiveness.
 
+For `PreparationReadJournal`, compare the exact logical sequence across
+replicas with different local histories, including repeated balance reads and
+`latest` resolution. A different call must fail before lookup. A different
+observation must fail before its dependent call. Verify that a matching
+journal still hits the coverage gate when coverage omits its next key.
+Replay old entries after activation and check that retries and reference
+skips complete before any journal read. Check malformed journal entries and
+that an early business verdict does not require the journal to be consumed.
+
 Idempotency coverage uses its documented dedicated channel rather than an
 attribute slot. Non-cache committed state can have another scoped contract; do
 not force it into this matrix, but verify that its access remains deterministic.

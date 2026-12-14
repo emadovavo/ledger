@@ -776,7 +776,8 @@ func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch)
 	stopScripts := a.recordPhaseOnExit(ctx, a.scriptsDurationHistogram)
 	defer stopScripts()
 
-	if err := a.resolveScriptsAndEnrichNeeds(ctx, orders, overlay, prepared.needs, prepared.perOrder, batch.key != ""); err != nil {
+	recordPreparationReads := slices.Contains(prepared.requiredCapabilities, uint32(capabilities.PreparationReadJournal))
+	if err := a.resolveScriptsAndEnrichNeeds(ctx, orders, overlay, prepared.needs, prepared.perOrder, batch.key != "", recordPreparationReads); err != nil {
 		return prepared, err
 	}
 	stopScripts()
@@ -1902,7 +1903,7 @@ func (a *Admission) classifyResolutionFailure(order *raftcmdpb.Order, cause erro
 //
 // This runs after extractPreloadNeeds (which preloads caller-supplied accountMetadata
 // keys but skips posting-driven volumes for script-based orders) and before Build.
-func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*raftcmdpb.Order, overlay *bulkOverlay, p *plan.Coverage, perOrder []*plan.Coverage, hasIdempotencyKey bool) error {
+func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*raftcmdpb.Order, overlay *bulkOverlay, p *plan.Coverage, perOrder []*plan.Coverage, hasIdempotencyKey, recordPreparationReads bool) error {
 	// effects accumulates the state changes of orders already processed in this
 	// atomic batch so each subsequent order resolves against the state the FSM
 	// will see when it reaches that order — pre-batch storage plus predecessors'
@@ -2064,6 +2065,10 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 		var scriptText string
 		var scriptVars map[string]string
 		isReference := false
+		var journal *domain.PreparationReadJournal
+		if recordPreparationReads && capabilities.Requires(capabilities.PreparationReadJournal, order) {
+			journal = &domain.PreparationReadJournal{}
+		}
 
 		// Resolve ScriptReference for planning only (parse, dependency discovery,
 		// preload). The accepted order is NOT mutated — its selector ("latest" or
@@ -2077,7 +2082,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 		if ref := createTx.CreateTransaction.GetNumscriptReference(); ref != nil && ref.GetName() != "" {
 			// The selector is already gated structurally (validateOrderContent),
 			// so it is either "latest" or a full semver here.
-			content, rv, err := a.resolveNumscriptReference(overlay, ledgerName, ref.GetName(), ref.GetVersion())
+			content, rv, err := a.resolveNumscriptReference(overlay, ledgerName, ref.GetName(), ref.GetVersion(), journal)
 			if notFound, missing := errors.AsType[*domain.ErrNumscriptNotFound](err); missing {
 				// The library is mutable replicated state (a ledger delete purges
 				// it), so the definitive refusal belongs to the FSM after
@@ -2148,13 +2153,14 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 
 		valueSource := &admissionValueSource{admission: a, ledgerName: ledgerName, effects: effects}
 
-		discovered, err := numscript.DiscoverNumscriptDependencies(
+		discovered, err := numscript.DiscoverNumscriptDependenciesWithJournal(
 			a.numscriptCache,
 			scriptText,
 			scriptVars,
 			ledgerName,
 			valueSource,
 			createTx.CreateTransaction.GetForce(),
+			journal,
 		)
 		if err != nil {
 			// Discovery couldn't resolve the script against current state (e.g. an
@@ -2199,13 +2205,15 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 
 		declareScriptCoverage(p, orderNeeds, discovered)
 
-		// Bind the resolved inputs to the order's technical sub-message. The
-		// FSM re-resolves against preloaded values and checks each query-batch
-		// checkpoint before the next dependent query. New orders do not need
-		// the historical aggregate hash; static scripts carry no checkpoints.
-		// Technical is shared with the coverage-bits pass.
-		orderTechnical(order).InputsResolutionHash = nil
-		orderTechnical(order).InputCheckpoints = discovered.Checkpoints
+		// Deferred planning failures keep their checkpoint-based interpreter.
+		// Successfully planned orders can use the exact read journal instead.
+		technical := orderTechnical(order)
+		technical.InputsResolutionHash = nil
+		if journal == nil || err != nil {
+			technical.InputCheckpoints = discovered.Checkpoints
+		} else {
+			technical.PreparationReadJournal = &raftcmdpb.PreparationReadJournal{Reads: journal.Reads()}
+		}
 
 		// For references: preload the content for the version admission observed
 		// (the discovered greatest for "latest", or the exact semver). The FSM
@@ -2812,7 +2820,7 @@ func (a *Admission) convertApplyRequest(ctx context.Context, apply *servicepb.Le
 // overlay save at a lower version can never hide a greater committed one.
 // ErrNumscriptNotFound carries the version observed as missing, empty when a
 // "latest" selector found no version.
-func (a *Admission) resolveNumscriptReference(overlay *bulkOverlay, ledgerName string, name, version string) (string, string, error) {
+func (a *Admission) resolveNumscriptReference(overlay *bulkOverlay, ledgerName string, name, version string, journal *domain.PreparationReadJournal) (string, string, error) {
 	nsHandle, handleErr := a.store.NewDirectReadHandle()
 	if handleErr != nil {
 		return "", "", fmt.Errorf("creating read handle: %w", handleErr)
@@ -2820,6 +2828,10 @@ func (a *Admission) resolveNumscriptReference(overlay *bulkOverlay, ledgerName s
 	defer func() { _ = nsHandle.Close() }()
 
 	if version == "latest" {
+		read, readErr := journal.Begin(domain.PreparationReadNumscriptVersion, domain.NumscriptVersionKey{LedgerName: ledgerName, Name: name})
+		if readErr != nil {
+			return "", "", readErr
+		}
 		// Greatest = max(in-bulk greatest, persisted greatest).
 		greatest := ""
 		if ov, ok := overlay.numscriptLatest.Get(numscriptNameKey{Ledger: ledgerName, Name: name}); ok {
@@ -2835,31 +2847,37 @@ func (a *Admission) resolveNumscriptReference(overlay *bulkOverlay, ledgerName s
 			greatest = persisted
 		}
 
+		if err := read.Observe(greatest, greatest != ""); err != nil {
+			return "", "", err
+		}
 		if greatest == "" {
 			return "", "", &domain.BusinessError{Err: &domain.ErrNumscriptNotFound{Name: name}}
 		}
 
-		// Content for the greatest: overlay entry (in-bulk save) or Pebble.
-		if content, ok := overlay.numscriptEntries.Get(numscriptEntryKey{Ledger: ledgerName, Name: name, Version: greatest}); ok {
-			return content, greatest, nil
-		}
-
 		version = greatest
-	} else if content, ok := overlay.numscriptEntries.Get(numscriptEntryKey{Ledger: ledgerName, Name: name, Version: version}); ok {
-		// Exact selector saved earlier in the same bulk, not yet in Pebble.
-		return content, version, nil
 	}
 
+	read, readErr := journal.Begin(domain.PreparationReadNumscriptContent, domain.NumscriptEntryKey{LedgerName: ledgerName, Name: name, Version: version})
+	if readErr != nil {
+		return "", "", readErr
+	}
+	if content, ok := overlay.numscriptEntries.Get(numscriptEntryKey{Ledger: ledgerName, Name: name, Version: version}); ok {
+		return content, version, read.Observe(content, true)
+	}
 	info, err := query.ReadNumscript(a.attrs.NumscriptVersion, a.attrs.NumscriptContent, nsHandle, ledgerName, name, version)
 	if err != nil {
 		return "", "", fmt.Errorf("reading numscript %q: %w", name, err)
 	}
 
 	if info == nil {
+		if err := read.Observe("", false); err != nil {
+			return "", "", err
+		}
+
 		return "", "", &domain.BusinessError{Err: &domain.ErrNumscriptNotFound{Name: name, Version: version}}
 	}
 
-	return info.GetContent(), info.GetVersion(), nil
+	return info.GetContent(), info.GetVersion(), read.Observe(info.GetContent(), true)
 }
 
 func (a *Admission) requestsToOrders(ctx context.Context, reqs []*servicepb.Request, batchSig *signaturepb.SignedApplyBatch) ([]*raftcmdpb.Order, *bulkOverlay, error) {

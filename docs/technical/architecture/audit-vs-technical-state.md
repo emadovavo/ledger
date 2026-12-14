@@ -152,9 +152,10 @@ stored format, restore classification or committed-entry semantics.
 ### Technical execution metadata is excluded from the audit business-intent hash
 
 `AuditItem.serialized_order` stores the audit-bound bytes of the order — the
-order with its `OrderTechnical` sub-message (`coverage_bits`,
-`inputs_resolution_hash`, `preload_unavailable`, `revert_target_digest`,
-`input_checkpoints`, `numscript_planning_failed`) excluded. These fields are
+order with its `OrderTechnical` sub-message excluded. This includes coverage
+bits, input hashes and checkpoints, the preparation read journal, the
+preload-unavailable flag, the deferred Numscript planning marker, and the
+revert target digest. These fields are
 admission-derived execution metadata that rides in the Raft entry for the FSM apply
 path but is not part of the accepted user intent, so it must not participate in the
 audit hash. The exclusion is defined in `processing.MarshalOrderBusinessIntent`
