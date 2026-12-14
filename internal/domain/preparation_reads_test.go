@@ -6,6 +6,35 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestPreparationReadJournalBoundsRepeatedReads(t *testing.T) {
+	t.Parallel()
+
+	key := NumscriptVersionKey{LedgerName: "ledger", Name: "script"}
+	budget := PreparationReadBudget{recorded: maxPreparationReadsPerBatch - maxPreparationReadsPerOrder - 1}
+	journal := budget.NewJournal()
+	for range maxPreparationReadsPerOrder {
+		read, err := journal.Begin(PreparationReadNumscriptVersion, key)
+		require.NoError(t, err)
+		require.NoError(t, read.Observe("1.0.0", true))
+	}
+	require.Len(t, journal.Reads(), maxPreparationReadsPerOrder)
+	require.Equal(t, journal.Reads()[0], journal.Reads()[maxPreparationReadsPerOrder-1])
+	_, sizeErr := journal.Begin(PreparationReadNumscriptVersion, key)
+	require.Equal(t, &ErrExecutionPlanTooLarge{
+		Size: maxPreparationReadsPerOrder + 1, Limit: maxPreparationReadsPerOrder, Unit: "reads per order",
+	}, sizeErr)
+
+	next := budget.NewJournal()
+	read, err := next.Begin(PreparationReadNumscriptVersion, key)
+	require.NoError(t, err)
+	require.NoError(t, read.Observe("1.0.0", true))
+	_, sizeErr = next.Begin(PreparationReadNumscriptVersion, key)
+	require.Equal(t, &ErrExecutionPlanTooLarge{
+		Size: maxPreparationReadsPerBatch + 1, Limit: maxPreparationReadsPerBatch, Unit: "reads per batch",
+	}, sizeErr)
+	require.Len(t, next.Reads(), 1)
+}
+
 func TestPreparationReadJournalChecksCallOrderAndPresence(t *testing.T) {
 	t.Parallel()
 

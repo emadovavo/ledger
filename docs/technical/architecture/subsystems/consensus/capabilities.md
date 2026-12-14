@@ -368,12 +368,14 @@ unchanged.
 Numscript resolution-input classification changes at the RC.6-to-RC.7 stopped
 boundary without a capability ID. A metadata value can redirect resolution to
 an undeclared balance before the historical aggregate hash can be compared;
-RC.6 rejects that coverage miss as fatal. New RC.7 orders carry eight-byte
-checkpoints chained from the preceding checkpoint and the sorted new inputs
-in each query batch; repeated reads add no checkpoint. Apply
-compares each checkpoint during coverage-gated resolution before following a
-changed dependency, returning retryable stale when a value moved. The
-checkpoint payload is the persisted semantic marker. The RC.7 schema 4
+RC.6 rejects that coverage miss as fatal. RC.7 uses
+`OrderTechnical.preparation_read_journal` at tag 2 as its Raft marker.
+Each completed call adds a 16-byte typed call fingerprint and a 16-byte
+observation fingerprint, including repeated calls. Apply checks call identity
+before the gated lookup and the observation before following each dependency.
+Audit stores the business intent independently of this marker.
+The [preparation journal contract](../fsm/preload.md#ordered-preparation-reads)
+defines the verdicts and byte limits. The RC.7 schema 4
 cutover starts a fresh cluster after stopping every RC.6 voter. RC.7 removes
 the aggregate hash and compacts the internal `OrderTechnical` field numbers
 under that boundary. The release format also requires fresh volumes when

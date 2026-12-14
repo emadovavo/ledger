@@ -241,7 +241,8 @@ over the order's coverage:
 | Apply-time planning | Outcome |
 |---|---|
 | Fails after consuming the preparation journal | That failure. A definitive failure is audited and frozen under the key. A failure that cannot be committed, such as an unclassified compile error or a recovered library panic, rejects the batch without an audit entry and leaves the key free, as at admission. |
-| Observes a changed value or call sequence, or reaches an undeclared key | `STALE_INPUTS_RESOLUTION`: retryable, no audit entry, nothing frozen |
+| Observes a changed value or call sequence | `STALE_INPUTS_RESOLUTION`: retryable, no audit entry, nothing frozen |
+| Makes a matching journaled call for an undeclared key | `COVERAGE_MISS`: coverage contract violation |
 | Succeeds | `STALE_INPUTS_RESOLUTION`: admission's failure no longer holds |
 
 Planning is a function of the script, its variables and the values it reads,

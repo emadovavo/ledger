@@ -17,7 +17,21 @@ const (
 	PreparationReadRevertTarget
 )
 
-const preparationFingerprintSize = 16
+const (
+	preparationFingerprintSize  = 16
+	maxPreparationReadsPerOrder = 16 << 10
+	maxPreparationReadsPerBatch = 512 << 10
+)
+
+// PreparationReadBudget bounds recording across all scripted orders in an
+// admission batch. One entry costs 34 bytes on the wire, including framing.
+type PreparationReadBudget struct {
+	recorded int
+}
+
+func (b *PreparationReadBudget) NewJournal() PreparationReadJournal {
+	return PreparationReadJournal{budget: b}
+}
 
 // PreparationReadJournal records or verifies an order's logical preparation
 // reads. It compares call identity before lookup and the value before the
@@ -28,6 +42,7 @@ type PreparationReadJournal struct {
 	next       int
 	verifying  bool
 	replanning bool
+	budget     *PreparationReadBudget
 }
 
 func VerifyPreparationReads(reads [][]byte) *PreparationReadJournal {
@@ -52,6 +67,15 @@ type PreparationRead struct {
 func (j *PreparationReadJournal) Begin(kind PreparationReadKind, key interface{ Bytes() []byte }) (PreparationRead, Describable) {
 	if j == nil {
 		return PreparationRead{}, nil
+	}
+
+	if !j.verifying {
+		if len(j.reads) >= maxPreparationReadsPerOrder {
+			return PreparationRead{}, &ErrExecutionPlanTooLarge{Size: len(j.reads) + 1, Limit: maxPreparationReadsPerOrder, Unit: "reads per order"}
+		}
+		if j.budget != nil && j.budget.recorded >= maxPreparationReadsPerBatch {
+			return PreparationRead{}, &ErrExecutionPlanTooLarge{Size: j.budget.recorded + 1, Limit: maxPreparationReadsPerBatch, Unit: "reads per batch"}
+		}
 	}
 
 	hash := NewObservationHasher()
@@ -92,6 +116,9 @@ func (r PreparationRead) Observe(value string, present bool) Describable {
 	if !j.verifying {
 		copy(r.fingerprint[preparationFingerprintSize:], observation[:preparationFingerprintSize])
 		j.reads = append(j.reads, r.fingerprint)
+		if j.budget != nil {
+			j.budget.recorded++
+		}
 	} else if !bytes.Equal(j.reads[j.next][preparationFingerprintSize:], observation[:preparationFingerprintSize]) {
 		return ErrStaleInputsResolution
 	}

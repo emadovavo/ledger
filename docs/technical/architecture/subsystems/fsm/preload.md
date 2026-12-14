@@ -127,8 +127,12 @@ in `internal/infra/plan/submit_technical.go`. It never inspects the command body
 
 ### Ordered preparation reads
 
-From the RC.7 fresh-storage cutover, successfully prepared inline and library
-Numscript orders carry `OrderTechnical.preparation_read_journal`.
+From the RC.7 fresh-storage cutover, inline and library Numscript orders that
+reach live preparation in the FSM must carry
+`OrderTechnical.preparation_read_journal`. The FSM rejects a missing journal as
+`INVALID_EXECUTION_PLAN` after retained idempotency outcomes and eligible
+transaction-reference skips. Audit replay derives preparation from business
+intent and does not require the Raft journal.
 Admission records the library selector reads followed by each balance and
 metadata read in dependency resolution, including repeated calls. Library
 resolution uses only saves earlier in the batch. The journal stores separate
@@ -153,7 +157,8 @@ of preparation reads completed before the failure. After the usual prologue,
 the FSM repeats planning without running the VM. It can return the reproduced
 failure after consuming the entire journal. An input or sequence mismatch
 and a plan that now succeeds return `STALE_INPUTS_RESOLUTION`. A malformed
-journal entry returns `INVALID_EXECUTION_PLAN`.
+journal entry returns `INVALID_EXECUTION_PLAN`. A matching call whose key is
+undeclared propagates `COVERAGE_MISS` from the coverage gate.
 
 A preparation gap is carried as a `PRELOAD_UNAVAILABLE` journal with no
 reads. A retained outcome takes precedence. Otherwise apply reaches the
@@ -161,6 +166,16 @@ order in batch order, checks any eligible transaction-reference skip, and
 returns a retryable preparation error if the order cannot skip. The
 `READY` outcome covers a verified preparation or a missing library
 selector. `REPLAN` selects the failure path above.
+
+Admission records at most 16,384 reads in one scripted order and 524,288
+across the scripted orders in a batch. Each completed call takes 34 wire
+bytes, including framing. These limits count repeated calls to the same key.
+When the next call would exceed a limit, a keyed batch or a predicted
+reference skip carries a preparation gap so the FSM can honor the earlier
+verdicts. Other requests fail admission with `EXECUTION_PLAN_TOO_LARGE`.
+The proposal producer also rejects a serialized proposal over 64 MiB minus
+4 KiB before Raft submission, leaving space for the predicted index and
+transport envelopes. This final size limit applies before any FSM lookup.
 
 ## Layers 2 and 3 — resolution and loading (typed)
 

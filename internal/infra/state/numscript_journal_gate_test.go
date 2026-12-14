@@ -39,9 +39,16 @@ func TestPreparationReadJournal_MatchingCallHitsRealCoverageGate(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, journal.Reads(), 2)
 
-	assertNumscriptReadHitsCoverageGate(t, &raftcmdpb.OrderTechnical{
-		PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: journal.Reads()},
-	})
+	for _, outcome := range []raftcmdpb.PreparationReadJournal_Outcome{
+		raftcmdpb.PreparationReadJournal_READY,
+		raftcmdpb.PreparationReadJournal_REPLAN,
+	} {
+		t.Run(outcome.String(), func(t *testing.T) {
+			assertNumscriptReadHitsCoverageGate(t, &raftcmdpb.OrderTechnical{
+				PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: journal.Reads(), Outcome: outcome},
+			})
+		})
+	}
 }
 
 func assertNumscriptReadHitsCoverageGate(t *testing.T, technical *raftcmdpb.OrderTechnical) {

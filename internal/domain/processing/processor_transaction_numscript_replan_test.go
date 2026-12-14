@@ -10,7 +10,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain/processing/numscript"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
-	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
 // replanScript reads @wallet's balance while binding its variable, then
@@ -66,7 +65,6 @@ func TestReplan_SameInputsReproduceAdmissionFailure(t *testing.T) {
 	expected := replanAdmissionReads(t, 1000)
 
 	mockStore := NewMockScope(gomock.NewController(t))
-	mockStore.EXPECT().IsCovered(dal.SubAttrVolume, replanWalletKey).Return(true)
 	setupVolumesStub(mockStore).expectGet(replanWalletKey, replanWalletVolume(1000), nil)
 
 	err := replan(t, mockStore, replanScript, nil, expected)
@@ -94,21 +92,19 @@ func TestReplan_ChangedInputIsStale(t *testing.T) {
 	expected := replanAdmissionReads(t, 1000)
 
 	mockStore := NewMockScope(gomock.NewController(t))
-	mockStore.EXPECT().IsCovered(dal.SubAttrVolume, replanWalletKey).Return(true)
 	setupVolumesStub(mockStore).expectGet(replanWalletKey, replanWalletVolume(2000), nil)
 
 	require.ErrorIs(t, replan(t, mockStore, replanScript, nil, expected), domain.ErrStaleInputsResolution)
 }
 
-// TestReplan_UndeclaredReadIsStale covers a read outside the order's coverage.
-// It is probed, never fetched, so it records no coverage miss.
-func TestReplan_UndeclaredReadIsStale(t *testing.T) {
+// A matching journaled call must still hit the coverage gate.
+func TestReplan_MatchingReadPropagatesCoverageMiss(t *testing.T) {
 	t.Parallel()
 
 	mockStore := NewMockScope(gomock.NewController(t))
-	mockStore.EXPECT().IsCovered(dal.SubAttrVolume, replanWalletKey).Return(false)
-
-	require.ErrorIs(t, replan(t, mockStore, replanScript, nil, replanAdmissionReads(t, 1000)), domain.ErrStaleInputsResolution)
+	setupVolumesStub(mockStore).expectGet(replanWalletKey, nil, coverageMissDescribable{})
+	failure := replan(t, mockStore, replanScript, nil, replanAdmissionReads(t, 1000))
+	require.Equal(t, domain.ErrReasonCoverageMiss, failure.Reason())
 }
 
 // TestReplan_FailureBeforeLastReadIsStale covers a failure reached over
@@ -120,7 +116,6 @@ func TestReplan_FailureBeforeLastReadIsStale(t *testing.T) {
 	expected = append(expected, expected[0])
 
 	mockStore := NewMockScope(gomock.NewController(t))
-	mockStore.EXPECT().IsCovered(dal.SubAttrVolume, replanWalletKey).Return(true)
 	setupVolumesStub(mockStore).expectGet(replanWalletKey, replanWalletVolume(1000), nil)
 
 	require.ErrorIs(t, replan(t, mockStore, replanScript, nil, expected), domain.ErrStaleInputsResolution)

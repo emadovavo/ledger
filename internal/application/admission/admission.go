@@ -1754,6 +1754,18 @@ func (a *Admission) markPreloadUnavailable(order *raftcmdpb.Order) bool {
 	return true
 }
 
+// handlePreparationReadLimit preserves the FSM's earlier verdicts when
+// admission cannot record another preparation read.
+func (a *Admission) handlePreparationReadLimit(order *raftcmdpb.Order, failure *domain.ErrExecutionPlanTooLarge, needsFSMVerdict bool) error {
+	if needsFSMVerdict {
+		a.markPreloadUnavailable(order)
+
+		return nil
+	}
+
+	return &domain.BusinessError{Err: failure}
+}
+
 // describableCause returns the Describable a resolution failure wraps, so the
 // terminal inline/exact branch can surface the real numscript error rather than
 // the generic ErrDependencyDiscoveryFailed. errors.As walks through the
@@ -1911,6 +1923,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 	// depends on an earlier order in the same batch would hash stale at admission
 	// and be rejected as STALE_INPUTS_RESOLUTION on every retry.
 	effects := newBatchEffects()
+	var readBudget domain.PreparationReadBudget
 
 	for orderIdx, order := range orders {
 		ls := order.GetLedgerScoped()
@@ -2064,7 +2077,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 		var scriptText string
 		var scriptVars map[string]string
 		isReference := false
-		var journal domain.PreparationReadJournal
+		journal := readBudget.NewJournal()
 		outcome := raftcmdpb.PreparationReadJournal_READY
 
 		// Resolve ScriptReference for planning only (parse, dependency discovery,
@@ -2093,6 +2106,14 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 			}
 
 			if err != nil {
+				if failure, oversized := errors.AsType[*domain.ErrExecutionPlanTooLarge](err); oversized {
+					if err := a.handlePreparationReadLimit(order, failure, hasIdempotencyKey || skip); err != nil {
+						return err
+					}
+
+					continue
+				}
+
 				return err
 			}
 
@@ -2160,6 +2181,14 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 			&journal,
 		)
 		if err != nil {
+			if failure, oversized := errors.AsType[*domain.ErrExecutionPlanTooLarge](err); oversized {
+				if err := a.handlePreparationReadLimit(order, failure, hasIdempotencyKey || skip); err != nil {
+					return err
+				}
+
+				continue
+			}
+
 			// Discovery couldn't resolve the script against current state (e.g. an
 			// idempotent retry whose `meta(@cfg,"dest")` account was deleted after
 			// the original success). This is a preparation gap, NOT an authoritative

@@ -15,7 +15,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/processing/numscript"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
-	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
 type numscriptPostingProducer struct {
@@ -75,8 +74,8 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 			// so this file need not import internal/infra/state (which imports
 			// processing — import cycle).
 			//
-			// New orders check each completed query batch before another dependent
-			// query, so a changed value has already returned retryable stale. A
+			// Each read checks the observed value before the resolver follows it,
+			// so a changed value has already returned retryable stale. A
 			// coverage miss here is an under-declaration.
 			// Return the extracted violation rather than resolveErr: today
 			// convertNumscriptError has already flattened the chain to the bare
@@ -324,7 +323,7 @@ func replanFailedScript(
 		return &domain.ErrInvalidExecutionPlan{Reason_: "re-planning requires a preparation journal"}
 	}
 
-	source := &declaredValueSource{scopeValueSource{store: s, ledgerName: ledgerName}}
+	source := &scopeValueSource{store: s, ledgerName: ledgerName}
 	err := numscript.ReplanNumscriptDependencies(cache, script.GetPlain(), script.GetVars(), ledgerName, source, force, journal)
 	if err == nil || errors.Is(err, domain.ErrStaleInputsResolution) {
 		return domain.ErrStaleInputsResolution
@@ -345,33 +344,6 @@ func replanFailedScript(
 	}
 
 	return failure
-}
-
-// declaredValueSource reads only the keys the order declared. A read outside
-// them means an earlier value steered the script away from the path admission
-// observed, which is a stale input.
-type declaredValueSource struct {
-	scopeValueSource
-}
-
-func (s *declaredValueSource) Balance(account, asset, color string) (*big.Int, error) {
-	if !s.store.IsCovered(dal.SubAttrVolume, domain.NewVolumeKey(s.ledgerName, account, asset, color)) {
-		return nil, domain.ErrStaleInputsResolution
-	}
-
-	return s.scopeValueSource.Balance(account, asset, color)
-}
-
-func (s *declaredValueSource) Metadata(account, key string) (string, bool, error) {
-	metadataKey := domain.MetadataKey{
-		AccountKey: domain.AccountKey{LedgerName: s.ledgerName, Account: account},
-		Key:        key,
-	}
-	if !s.store.IsCovered(dal.SubAttrMetadata, metadataKey) {
-		return "", false, domain.ErrStaleInputsResolution
-	}
-
-	return s.scopeValueSource.Metadata(account, key)
 }
 
 // scopeValueSource reads balances and metadata through the FSM apply Scope.

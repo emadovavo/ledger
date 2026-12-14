@@ -10,7 +10,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
-	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
 func processCreateTransaction(ledger string, order *raftcmdpb.CreateTransactionOrder, ctx *Context) (*commonpb.LedgerLogPayload, domain.Describable) {
@@ -96,6 +95,11 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 		return nil, domain.ErrPreloadUnavailable
 	}
 
+	if !ctx.auditReplay && ctx.PreparationReads == nil &&
+		(order.GetNumscriptReference() != nil || (len(postings) == 0 && order.GetScript().GetPlain() != "")) {
+		return nil, &domain.ErrInvalidExecutionPlan{Reason_: "scripted order carries no preparation journal"}
+	}
+
 	// Resolve script reference: load content from the preloaded cache. The
 	// audited order keeps its selector ("latest" or an exact semver); "latest"
 	// is resolved here, at apply time, to the greatest stored semver.
@@ -123,15 +127,6 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 				}
 
 				return nil, &domain.ErrNumscriptNotFound{Name: name}
-			}
-
-			// Admission preloaded the content for the version it observed as the
-			// greatest. If the greatest advanced since planning (a concurrent
-			// save committed first), that content key is not covered — reject as
-			// stale so the retry re-plans against the new greatest. An expected
-			// race, so it is probed without recording a coverage miss.
-			if ctx.PreparationReads == nil && !s.IsCovered(dal.SubAttrNumscriptContent, domain.NumscriptEntryKey{LedgerName: ledger, Name: name, Version: greatest}) {
-				return nil, domain.ErrStaleProposal
 			}
 
 			version = greatest

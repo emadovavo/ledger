@@ -138,6 +138,14 @@ send $second (source = @world destination = @merchant)`
 			require.True(t, replay.Replayed)
 			malformed.Idempotency = nil
 			require.ErrorContains(t, h.apply(malformed).Error, "preparation journal read 0: invalid entry length")
+			missing := successful.CloneVT()
+			missing.PredictedIndex = 0
+			missing.GetBatch().GetOrders()[0].GetTechnical().PreparationReadJournal = nil
+			replay = h.apply(missing)
+			require.NoError(t, replay.Error)
+			require.True(t, replay.Replayed)
+			missing.Idempotency = nil
+			require.ErrorContains(t, h.apply(missing).Error, "scripted order carries no preparation journal")
 			require.Equal(t, sequence+1, h.machine.State.NextAuditSequenceID)
 
 			referenced := execute.CloneVT()
@@ -150,6 +158,12 @@ send $second (source = @world destination = @merchant)`
 			skipOrder.GetTechnical().GetPreparationReadJournal().Reads[0] = nil
 			skipOrder.GetLedgerScoped().GetApply().SkippableReasons = []commonpb.ErrorReason{commonpb.ErrorReason_ERROR_REASON_TRANSACTION_REFERENCE_CONFLICT}
 			skipped := h.apply(skipProposal)
+			require.NoError(t, skipped.Error)
+			require.Len(t, skipped.Logs, 1)
+			require.NotNil(t, skipped.Logs[0].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetOrderSkipped())
+			missingOnSkip := skipProposal.CloneVT()
+			missingOnSkip.GetBatch().GetOrders()[0].GetTechnical().PreparationReadJournal = nil
+			skipped = h.apply(missingOnSkip)
 			require.NoError(t, skipped.Error)
 			require.Len(t, skipped.Logs, 1)
 			require.NotNil(t, skipped.Logs[0].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetOrderSkipped())

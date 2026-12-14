@@ -139,10 +139,12 @@ reads — not that the gate catches it afterwards. Reaching the gate for this ca
 is itself the finding, because the gate's documented meaning is an admission bug.
 
 Check the ordering for a revert's always-declared, journaled target and for all journaled
-Numscript reads. A changed value must be retryable. For successful preparation,
-a matching journal entry cannot authorize an undeclared lookup. Exercise
-repeated and batched reads, a successful second admission, and deferred
-planning after idempotency and reference checks. The RC.7 wire fixture must
+Numscript reads. A changed value must be retryable. A matching journal entry
+must reach the coverage gate in both successful and deferred preparation.
+Exercise repeated calls at constant coverage, exhaustion of the per-order and
+per-batch recording budgets, and rejection of an oversized proposal before
+Raft. Exercise a successful second admission, and deferred planning after
+idempotency and reference checks. The RC.7 wire fixture must
 pin the compact OrderTechnical tags independently of the serializers.
 
 The comparison also sits behind, not in front of, the handler's existing checks

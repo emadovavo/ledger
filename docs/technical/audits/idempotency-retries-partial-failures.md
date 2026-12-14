@@ -201,7 +201,12 @@ prove the scripted order is skipped. Change an input the script read between
 admission and apply and prove a retryable stale rejection with no audit entry,
 frozen key or coverage miss, and that its retry reaches the definitive refusal.
 Prove that a failure the FSM cannot commit, such as an unclassified compile
-error, rejects the batch with the compile reason and freezes nothing. The
+error, rejects the batch with the compile reason and freezes nothing. A live
+scripted order that reaches preparation requires a journal. Prove that a
+retained outcome and an eligible reference skip still take precedence over a
+missing journal, and that reaching preparation without it leaves no audit
+entry or idempotency result. Exercise the same precedence when admission
+forwards a preparation gap after exhausting its read budget. The
 marker relies on the stopped RC.6 to RC.7 restart. It is Raft-only execution
 metadata: audit items keep the business order. See
 [the admission contract](../architecture/subsystems/admission/idempotency.md#replay-after-a-skipped-scripted-transaction).
