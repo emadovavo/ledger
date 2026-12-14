@@ -600,13 +600,13 @@ func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Co
 	ctx.PreparationReads = nil
 	if journal := order.GetTechnical().GetPreparationReadJournal(); journal != nil && !ctx.auditReplay {
 		apply := order.GetLedgerScoped().GetApply()
-		hasReference := apply.GetCreateTransaction().GetNumscriptReference() != nil ||
-			apply.GetExecuteNumscript().GetNumscriptReference() != nil
-		if (!ctx.hasCapability(capabilities.PreparationReadJournal) && !hasReference) ||
-			!capabilities.Requires(capabilities.PreparationReadJournal, order) ||
-			ctx.PreloadUnavailable || ctx.NumscriptPlanningFailed ||
-			len(ctx.InputCheckpoints) != 0 {
-			return nil, &domain.ErrInvalidExecutionPlan{Reason_: "preparation journal has an incompatible proposal or order"}
+		create := apply.GetCreateTransaction()
+		execute := apply.GetExecuteNumscript()
+		scripted := create.GetNumscriptReference() != nil ||
+			(len(create.GetPostings()) == 0 && create.GetScript().GetPlain() != "") ||
+			execute.GetNumscriptReference() != nil || execute.GetScript().GetPlain() != ""
+		if !scripted || ctx.PreloadUnavailable || ctx.NumscriptPlanningFailed || len(ctx.InputCheckpoints) != 0 {
+			return nil, &domain.ErrInvalidExecutionPlan{Reason_: "preparation journal has an incompatible order"}
 		}
 		ctx.PreparationReads = domain.VerifyPreparationReads(journal.GetReads())
 	}

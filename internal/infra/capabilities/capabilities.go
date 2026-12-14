@@ -28,12 +28,11 @@ const (
 	// commonpb.UnifiedClusterConfigCapabilityID mirrors it for the domain layer.
 	UnifiedClusterConfig
 	TransactionUpdatedAt
-	PreparationReadJournal
 )
 
 // SupportedIDs is the immutable capability set implemented by this binary.
 func SupportedIDs() []CapabilityID {
-	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, TransactionUpdatedAt, PreparationReadJournal}
+	return []CapabilityID{StrictAccountTypes, StrictSigningKeyCreate, RevertReversePostingOrder, UnifiedClusterConfig, TransactionUpdatedAt}
 }
 
 func IsActive(policy *commonpb.ClusterPolicy, id CapabilityID) bool {
@@ -179,14 +178,6 @@ func Requires(id CapabilityID, order *raftcmdpb.Order) bool {
 		return RequiresRevertReversePostingOrder(order)
 	case TransactionUpdatedAt:
 		return UpdatesExistingTransaction(order)
-	case PreparationReadJournal:
-		apply := order.GetLedgerScoped().GetApply()
-		create := apply.GetCreateTransaction()
-		execute := apply.GetExecuteNumscript()
-
-		return create.GetNumscriptReference() != nil ||
-			(len(create.GetPostings()) == 0 && create.GetScript().GetPlain() != "") ||
-			execute.GetNumscriptReference() != nil || execute.GetScript().GetPlain() != ""
 	default:
 		return false
 	}

@@ -321,19 +321,19 @@ bytes for a described save. The stopped boundary prevents that coexistence.
 RC adjacency remains mandatory.
 The `rc.5` to `rc.6` transition requires a full stop for the published
 `ValidateRestore` RPC removal. The `rc.6` to `rc.7` transition also requires
-that no RC.6 voter coexist with an RC.7 voter because of Numscript input
-checkpoints. New RC.7 orders carry eight-byte checkpoints chained from the
-preceding checkpoint and the sorted new inputs in each query batch. Repeated
-reads add no checkpoint. Apply
-compares them during coverage-gated resolution before following a changed
-dependency. A metadata shift that redirects a balance read returns retryable
-`STALE_INPUTS_RESOLUTION`; RC.6 classifies the same coverage miss as fatal.
+that no RC.6 voter coexist with an RC.7 voter. RC.7 Numscript orders use an
+ordered preparation journal to compare each observed value before following
+a changed dependency. A metadata shift that redirects a balance read returns
+retryable `STALE_INPUTS_RESOLUTION`, where RC.6 classifies the coverage miss
+as fatal. Deferred planning failures still use input checkpoints.
 Schema 4 requires the fresh-storage cutover for RC.7. Stop
 every RC.6 voter, retain its data and WAL volumes only for rollback, and start
 RC.7 on separate empty volumes. RC.7 removes the Numscript aggregate input
 hash and renumbers the remaining `OrderTechnical` fields. Earlier RC.7
 development builds with the previous layout also need separate empty data
-and WAL directories when moving to this layout. The RC.6 WAL stays with the
+and WAL directories when moving to this layout. The same applies to development
+clusters that activated the experimental preparation journal capability.
+The RC.6 WAL stays with the
 RC.6 volumes. A rollback resumes the untouched
 RC.6 cluster after stopping RC.7 and loses any writes made on RC.7.
 Clients can retry a stale response against the upgraded cluster; no request

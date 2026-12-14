@@ -305,11 +305,8 @@ type OrderTechnical struct {
 	// outcome, anything else is ERROR_REASON_STALE_INPUTS_RESOLUTION
 	// (retryable).
 	NumscriptPlanningFailed bool `protobuf:"varint,5,opt,name=numscript_planning_failed,json=numscriptPlanningFailed,proto3" json:"numscript_planning_failed,omitempty"`
-	// Exact logical reads of the successful preparation path, in call order.
-	// Presence (including an empty journal) selects ordered verification on an
-	// order carrying the PreparationReadJournal proposal capability. A library
-	// reference that resolved as missing carries its selector reads even
-	// without the capability.
+	// Exact logical reads in call order. Successful preparation can have zero
+	// reads. An unresolved library reference records reads through the absence.
 	PreparationReadJournal *PreparationReadJournal `protobuf:"bytes,6,opt,name=preparation_read_journal,json=preparationReadJournal,proto3" json:"preparation_read_journal,omitempty"`
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache

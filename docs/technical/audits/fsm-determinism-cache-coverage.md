@@ -102,10 +102,10 @@ replicas with different local histories, including repeated balance reads and
 `latest` resolution. A different call must fail before lookup. A different
 observation must fail before its dependent call. Verify that a matching
 journal still hits the coverage gate when coverage omits its next key.
-Replay old entries after activation and check that retries and reference
+Replay checkpoint-only entries and check that retries and reference
 skips complete before any journal read. Check malformed journal entries and
 that an early business verdict does not require the journal to be consumed.
-Before capability activation, an unresolved selector must still carry a
+An unresolved selector also carries a
 journal. Verify that apply consumes it through the final absence before
 auditing a refusal. In one batch, a skipped unresolved selector before a save
 and a later reference after the save must each see the correct library state.
@@ -146,7 +146,7 @@ new checkpoints and checks repeated values before re-resolution can follow
 changed metadata to an undeclared key. A shifted value must be retryable; a
 matching checkpoint prefix followed by an undeclared read must remain fatal.
 Exercise repeated and batched reads, a successful second admission, and replay
-of an unmarked checkpointed order after journal activation. The RC.7 wire
+of a checkpoint-only order under the journal-capable interpreter. The RC.7 wire
 fixture must pin the compact OrderTechnical tags independently of the serializers. See
 [preload.md](../architecture/subsystems/fsm/preload.md#coverage-derived-from-a-read-must-bind-that-read).
 

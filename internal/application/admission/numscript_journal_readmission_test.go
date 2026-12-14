@@ -12,7 +12,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
 )
 
-func TestNumscriptCheckpoint_RedirectRejectsThenReadmitsOnce(t *testing.T) {
+func TestNumscriptJournal_RedirectRejectsThenReadmitsOnce(t *testing.T) {
 	t.Parallel()
 	h := newMetadataReplayHarness(t)
 	ctx := attributedTestContext(context.Background())
@@ -59,7 +59,7 @@ send [USD/2 100] (source = $src destination = @merchant)`
 	_, err := h.admission.Admit(ctx, scriptRequest)
 	require.ErrorIs(t, err, domain.ErrStaleInputsResolution)
 	require.Len(t, h.proposals, 4)
-	require.NotEmpty(t, h.proposals[3].GetBatch().GetOrders()[0].GetTechnical().GetInputCheckpoints())
+	require.NotEmpty(t, h.proposals[3].GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal().GetReads())
 	readBalance := func(account string) string {
 		reader, readErr := h.admission.store.NewReadHandle()
 		require.NoError(t, readErr)
@@ -75,8 +75,8 @@ send [USD/2 100] (source = $src destination = @merchant)`
 	_, err = h.admission.Admit(ctx, scriptRequest)
 	require.NoError(t, err)
 	require.Len(t, h.proposals, 5)
-	require.NotEqual(t, h.proposals[3].GetBatch().GetOrders()[0].GetTechnical().GetInputCheckpoints(),
-		h.proposals[4].GetBatch().GetOrders()[0].GetTechnical().GetInputCheckpoints())
+	require.NotEqual(t, h.proposals[3].GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal().GetReads(),
+		h.proposals[4].GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal().GetReads())
 
 	require.Equal(t, "900", readBalance("reserve"), "successful re-admission must debit reserve once")
 	require.Equal(t, "1000", readBalance("treasury"), "redirect must leave treasury untouched")

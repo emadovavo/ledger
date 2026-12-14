@@ -776,8 +776,7 @@ func (a *Admission) prepareBatchOrders(ctx context.Context, batch verifiedBatch)
 	stopScripts := a.recordPhaseOnExit(ctx, a.scriptsDurationHistogram)
 	defer stopScripts()
 
-	recordPreparationReads := slices.Contains(prepared.requiredCapabilities, uint32(capabilities.PreparationReadJournal))
-	if err := a.resolveScriptsAndEnrichNeeds(ctx, orders, overlay, prepared.needs, prepared.perOrder, batch.key != "", recordPreparationReads); err != nil {
+	if err := a.resolveScriptsAndEnrichNeeds(ctx, orders, overlay, prepared.needs, prepared.perOrder, batch.key != ""); err != nil {
 		return prepared, err
 	}
 	stopScripts()
@@ -1903,7 +1902,7 @@ func (a *Admission) classifyResolutionFailure(order *raftcmdpb.Order, cause erro
 //
 // This runs after extractPreloadNeeds (which preloads caller-supplied accountMetadata
 // keys but skips posting-driven volumes for script-based orders) and before Build.
-func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*raftcmdpb.Order, overlay *bulkOverlay, p *plan.Coverage, perOrder []*plan.Coverage, hasIdempotencyKey, recordPreparationReads bool) error {
+func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*raftcmdpb.Order, overlay *bulkOverlay, p *plan.Coverage, perOrder []*plan.Coverage, hasIdempotencyKey bool) error {
 	// effects accumulates the state changes of orders already processed in this
 	// atomic batch so each subsequent order resolves against the state the FSM
 	// will see when it reaches that order — pre-batch storage plus predecessors'
@@ -2065,10 +2064,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 		var scriptText string
 		var scriptVars map[string]string
 		isReference := false
-		var journal *domain.PreparationReadJournal
-		if recordPreparationReads && capabilities.Requires(capabilities.PreparationReadJournal, order) {
-			journal = &domain.PreparationReadJournal{}
-		}
+		var journal domain.PreparationReadJournal
 
 		// Resolve ScriptReference for planning only (parse, dependency discovery,
 		// preload). The accepted order is NOT mutated — its selector ("latest" or
@@ -2082,13 +2078,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 		if ref := createTx.CreateTransaction.GetNumscriptReference(); ref != nil && ref.GetName() != "" {
 			// The selector is already gated structurally (validateOrderContent),
 			// so it is either "latest" or a full semver here.
-			// Selector misses use the journal even before the full preparation
-			// journal capability is activated.
-			selectorReads := journal
-			if selectorReads == nil {
-				selectorReads = &domain.PreparationReadJournal{}
-			}
-			content, rv, err := a.resolveNumscriptReference(overlay, ledgerName, ref.GetName(), ref.GetVersion(), selectorReads)
+			content, rv, err := a.resolveNumscriptReference(overlay, ledgerName, ref.GetName(), ref.GetVersion(), &journal)
 			if notFound, missing := errors.AsType[*domain.ErrNumscriptNotFound](err); missing {
 				// The library is mutable replicated state (a ledger delete purges
 				// it), so the definitive refusal belongs to the FSM after
@@ -2096,7 +2086,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 				// Declare only its selector reads and bind their observations. A
 				// save before apply makes this journal stale before execution.
 				declareNumscriptReferenceCoverage(p, orderNeeds, ledgerName, ref.GetName(), notFound.Version, ref.GetVersion() == "latest")
-				orderTechnical(order).PreparationReadJournal = &raftcmdpb.PreparationReadJournal{Reads: selectorReads.Reads()}
+				orderTechnical(order).PreparationReadJournal = &raftcmdpb.PreparationReadJournal{Reads: journal.Reads()}
 
 				continue
 			}
@@ -2166,7 +2156,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 			ledgerName,
 			valueSource,
 			createTx.CreateTransaction.GetForce(),
-			journal,
+			&journal,
 		)
 		if err != nil {
 			// Discovery couldn't resolve the script against current state (e.g. an
@@ -2212,9 +2202,8 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 		declareScriptCoverage(p, orderNeeds, discovered)
 
 		// Deferred planning failures keep their checkpoint-based interpreter.
-		// Successfully planned orders can use the exact read journal instead.
 		technical := orderTechnical(order)
-		if journal == nil || err != nil {
+		if err != nil {
 			technical.InputCheckpoints = discovered.Checkpoints
 		} else {
 			technical.PreparationReadJournal = &raftcmdpb.PreparationReadJournal{Reads: journal.Reads()}

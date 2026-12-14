@@ -247,7 +247,7 @@ func TestAdmitNumscriptReferenceSavedBeforeApply(t *testing.T) {
 			require.NoError(t, err, "the key was not frozen and the retry plans the saved script")
 			require.False(t, result.Replayed)
 			require.Len(t, result.Logs, 1)
-			require.Nil(t, h.proposals[2].GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal())
+			require.NotNil(t, h.proposals[2].GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal())
 		})
 	}
 }
@@ -300,7 +300,7 @@ func TestAdmitMissingNumscriptJournalRespectsBatchOrder(t *testing.T) {
 			require.NotNil(t, result.Logs[0].GetPayload().GetApply().GetLog().GetData().GetOrderSkipped())
 			orders := h.proposals[len(h.proposals)-1].GetBatch().GetOrders()
 			require.Len(t, orders[0].GetTechnical().GetPreparationReadJournal().GetReads(), 1)
-			require.Nil(t, orders[2].GetTechnical().GetPreparationReadJournal())
+			require.NotNil(t, orders[2].GetTechnical().GetPreparationReadJournal())
 		})
 	}
 }

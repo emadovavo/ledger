@@ -2,6 +2,10 @@
 
 **Status:** Accepted for the v3.0 RC line (2026-12-09), with the mandatory RC.6-to-RC.7 stopped-upgrade boundary and the collision risk below.
 
+RC.7 uses the [ordered preparation journal](../architecture/subsystems/fsm/preload.md#ordered-preparation-reads)
+for successful preparation and unresolved library selectors. The checkpoint
+format below remains in use for deferred planning failures.
+
 ## Context and requirement
 
 Numscript dependency resolution can read metadata to select an account, then

@@ -6,7 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
+	"github.com/formancehq/ledger/v3/internal/domain/processing/numscript"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -29,7 +29,6 @@ send $second (source = @world destination = @merchant)`
 			t.Parallel()
 			h := newMetadataReplayHarness(t)
 			ctx := attributedTestContext(t.Context())
-			capability := uint32(capabilities.PreparationReadJournal)
 			apply := func(action *servicepb.LedgerAction) *servicepb.Request {
 				return &servicepb.Request{Type: &servicepb.Request_Apply{
 					Apply: &servicepb.LedgerApplyRequest{Ledger: ledger, Action: action},
@@ -59,30 +58,34 @@ send $second (source = @world destination = @merchant)`
 					ScriptReference: &servicepb.ScriptReference{Name: "payout", Version: "latest"},
 				},
 			}})
-			legacyReq := servicepb.UnsignedApplyRequest("before-activation", execute)
-			_, err = h.admission.Admit(ctx, legacyReq)
+			original := servicepb.UnsignedApplyRequest("original", execute)
+			_, err = h.admission.Admit(ctx, original)
 			require.NoError(t, err)
-			legacy := h.proposals[len(h.proposals)-1]
-			require.Empty(t, legacy.GetRequiredCapabilities())
-			require.NotEmpty(t, legacy.GetBatch().GetOrders()[0].GetTechnical().GetInputCheckpoints())
+			journaled := h.proposals[len(h.proposals)-1]
+			require.Empty(t, journaled.GetRequiredCapabilities())
+			require.NotNil(t, journaled.GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal())
 
-			control := &raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_CapabilityActivation{
-				CapabilityActivation: &commonpb.CapabilityActivation{Id: capability, Active: true},
-			}}
-			require.NoError(t, h.apply(control).Error)
+			// A checkpoint-only proposal still selects its own verifier.
+			discovered, err := numscript.DiscoverNumscriptDependencies(h.admission.numscriptCache, script, nil, ledger,
+				&admissionValueSource{admission: h.admission, ledgerName: ledger, effects: newBatchEffects()}, false)
+			require.NoError(t, err)
+			require.NotEmpty(t, discovered.Checkpoints)
+			checkpointed := journaled.CloneVT()
+			checkpointed.Idempotency.Key = "checkpointed"
+			checkpointed.PredictedIndex = 0
+			checkpointTechnical := checkpointed.GetBatch().GetOrders()[0].GetTechnical()
+			checkpointTechnical.PreparationReadJournal = nil
+			checkpointTechnical.InputCheckpoints = discovered.Checkpoints
+			require.NoError(t, h.apply(checkpointed).Error)
 
-			// A historical proposal still runs its checkpoint path after activation.
-			unmarked := legacy.CloneVT()
-			unmarked.Idempotency = nil
-			unmarked.PredictedIndex = 0
-			require.NoError(t, h.apply(unmarked).Error)
+			audit := h.machine.State.NextAuditSequenceID
+			replayed, err := h.admission.Admit(ctx, servicepb.UnsignedApplyRequest("checkpointed", execute))
+			require.NoError(t, err)
+			require.True(t, replayed.Replayed)
+			require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
 
+			req := servicepb.UnsignedApplyRequest("changed-input", execute)
 			sequence := h.machine.State.NextAuditSequenceID
-			_, err = h.admission.Admit(ctx, legacyReq)
-			require.NoError(t, err)
-			require.Equal(t, sequence, h.machine.State.NextAuditSequenceID, "a journal-bearing retry replays the pre-activation outcome")
-
-			req := servicepb.UnsignedApplyRequest("after-activation", execute)
 			h.beforeApply = func(_ *raftcmdpb.Proposal) {
 				h.beforeApply = nil
 				batch := h.admission.store.OpenWriteSession()
@@ -108,7 +111,7 @@ send $second (source = @world destination = @merchant)`
 			require.ErrorIs(t, err, domain.ErrStaleInputsResolution)
 			require.Equal(t, sequence, h.machine.State.NextAuditSequenceID)
 			proposal := h.proposals[before]
-			require.Equal(t, []uint32{capability}, proposal.GetRequiredCapabilities())
+			require.Empty(t, proposal.GetRequiredCapabilities())
 			technical := proposal.GetBatch().GetOrders()[0].GetTechnical()
 			require.Empty(t, technical.GetInputCheckpoints())
 			reads := technical.GetPreparationReadJournal().GetReads()
@@ -183,17 +186,13 @@ func TestPreparationReadJournalPreservesDeferredReferenceVerdicts(t *testing.T) 
 
 	h := newMetadataReplayHarness(t)
 	ctx := attributedTestContext(t.Context())
-	capability := uint32(capabilities.PreparationReadJournal)
-	require.NoError(t, h.apply(&raftcmdpb.Proposal{Payload: &raftcmdpb.Proposal_CapabilityActivation{
-		CapabilityActivation: &commonpb.CapabilityActivation{Id: capability, Active: true},
-	}}).Error)
 
 	request := numscriptReplayBatch("frozen", numscriptReplayReference("ns", "latest"))
 	_, err := h.admission.Admit(ctx, request)
 	var missing *domain.ErrNumscriptNotFound
 	require.ErrorAs(t, err, &missing)
 	absent := h.proposals[0]
-	require.Equal(t, []uint32{capability}, absent.GetRequiredCapabilities())
+	require.Empty(t, absent.GetRequiredCapabilities())
 	require.Len(t, absent.GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal().GetReads(), 1)
 
 	_, err = h.admission.Admit(ctx, numscriptReplayBatch("", numscriptReplaySaveContent("ns", "1.0.0",

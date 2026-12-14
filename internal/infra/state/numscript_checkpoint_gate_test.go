@@ -11,7 +11,6 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain/processing"
 	"github.com/formancehq/ledger/v3/internal/domain/processing/numscript"
 	"github.com/formancehq/ledger/v3/internal/infra/attributes"
-	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/storage/dal"
@@ -39,7 +38,7 @@ func TestNumscriptCheckpoint_MatchingPrefixHitsRealCoverageGate(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, discovered.Checkpoints)
 
-	assertNumscriptReadHitsCoverageGate(t, &raftcmdpb.OrderTechnical{InputCheckpoints: discovered.Checkpoints}, nil)
+	assertNumscriptReadHitsCoverageGate(t, &raftcmdpb.OrderTechnical{InputCheckpoints: discovered.Checkpoints})
 }
 
 func TestPreparationReadJournal_MatchingCallHitsRealCoverageGate(t *testing.T) {
@@ -54,10 +53,10 @@ func TestPreparationReadJournal_MatchingCallHitsRealCoverageGate(t *testing.T) {
 
 	assertNumscriptReadHitsCoverageGate(t, &raftcmdpb.OrderTechnical{
 		PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: journal.Reads()},
-	}, []uint32{uint32(capabilities.PreparationReadJournal)})
+	})
 }
 
-func assertNumscriptReadHitsCoverageGate(t *testing.T, technical *raftcmdpb.OrderTechnical, requiredCapabilities []uint32) {
+func assertNumscriptReadHitsCoverageGate(t *testing.T, technical *raftcmdpb.OrderTechnical) {
 	t.Helper()
 
 	machine, _, _ := newTestMachine(t)
@@ -98,12 +97,8 @@ func assertNumscriptReadHitsCoverageGate(t *testing.T, technical *raftcmdpb.Orde
 		}},
 		Technical: technical,
 	}
-	if len(requiredCapabilities) == 0 {
-		_, err = processor.ProcessOrder(order, scope)
-	} else {
-		order.Technical.CoverageBits = bits
-		_, err = processor.ProcessOrders([]*raftcmdpb.Order{order}, factory, machine.writeSet, requiredCapabilities)
-	}
+	order.Technical.CoverageBits = bits
+	_, err = processor.ProcessOrders([]*raftcmdpb.Order{order}, factory, machine.writeSet, nil)
 	var miss *ErrCoverageMiss
 	require.ErrorAs(t, err, &miss)
 	require.Equal(t, "volumes", miss.Attribute)

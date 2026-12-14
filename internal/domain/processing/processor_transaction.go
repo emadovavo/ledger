@@ -159,9 +159,6 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 		if err := read.Observe(info.GetContent(), true); err != nil {
 			return nil, err
 		}
-		if ctx.PreparationReads != nil && !ctx.hasCapability(capabilities.PreparationReadJournal) {
-			return nil, &domain.ErrInvalidExecutionPlan{Reason_: "journaled execution requires the preparation journal capability"}
-		}
 		script = &commonpb.Script{
 			Plain: info.GetContent(),
 			Vars:  ref.GetVars(),

@@ -55,7 +55,7 @@ a gap after successful orders discards their effects, leaves no audit or
 idempotency row and lets a re-admitted retry under the same key execute.
 
 Check the same replay precedence with a Numscript preparation journal.
-A retry prepared after journal activation must replay a live result from an
+A journaled retry must replay a live result from an
 unmarked proposal. A malformed journal presented under that key must be
 irrelevant. Under a free key it must reject the order without audit or a
 retained failure when processing reaches the mismatched read.
@@ -172,9 +172,8 @@ rejection with no audit entry, frozen key or coverage miss, and that its retry
 commits. Save the missing version with content the request cannot plan and
 prove that the key that froze `NUMSCRIPT_NOT_FOUND` replays it for both
 selectors, and that a fresh key gets the planning failure from the FSM,
-audited and frozen. The selector journal binds the final absence to the order
-before and after preparation journal capability activation. A changed
-observation or malformed trace leaves the key free. RC.7 starts on fresh
+audited and frozen. The selector journal binds the final absence to the order.
+A changed observation or malformed trace leaves the key free. RC.7 starts on fresh
 storage. The journal is Raft metadata. Audit items keep the business order and
 the audit entry records the definitive failure.
 Refused orders have no business effects, so restore reconstruction is unchanged.

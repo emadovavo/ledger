@@ -266,26 +266,6 @@ reaches the same skip from the audited order alone.
 
 ## Adding a protocol-breaking capability
 
-### Ordered preparation reads
-
-`PreparationReadJournal` gates ordered verification for successfully prepared scripts as described in
-[preload](../fsm/preload.md#ordered-preparation-reads). An admission
-that observes committed activation declares the capability when it prepares
-a scripted proposal. Every member must advertise support before proposals
-can require it. An order carrying a journal in a proposal that declares the capability
-verifies the entire preparation sequence if it executes. RC.7 also uses
-the journal for unresolved library selectors before activation. In that case
-apply can verify a missing selector, and executing a journaled script requires
-the proposal to declare the capability. An empty journal is valid for a
-successfully prepared script with zero reads. Entries without the field keep
-their previous interpreter after activation.
-
-The order journal is technical Raft metadata. It adds no projection, snapshot
-format or public service field. It is excluded from idempotency and audit
-intent bytes. Audit replay reconstructs business effects through the resolved
-script and ignores preparation evidence. A future change to the logical read
-sequence must preserve verification of previously marked Raft entries.
-
 ### Signing-key strict creation
 
 EN-2012 allocates `StrictSigningKeyCreate` to `RegisterSigningKey`. Like

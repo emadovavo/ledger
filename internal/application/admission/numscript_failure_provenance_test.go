@@ -85,7 +85,7 @@ func runResolveProvenance(t *testing.T, admission *Admission, orders []*raftcmdp
 	needs, perOrder, err := admission.extractPreloadNeeds(context.Background(), orders, overlay)
 	require.NoError(t, err)
 
-	return admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrder, hasIdempotencyKey, false)
+	return admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrder, hasIdempotencyKey)
 }
 
 // TestForwardOrFail_ProvenanceClassification covers the EN-1557 decision table:

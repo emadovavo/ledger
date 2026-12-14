@@ -132,8 +132,8 @@ in `internal/infra/plan/submit_technical.go`. It never inspects the command body
 
 ### Ordered preparation reads
 
-After `PreparationReadJournal` activates, successfully prepared inline and
-library Numscript orders carry `OrderTechnical.preparation_read_journal`.
+From the RC.7 fresh-storage cutover, successfully prepared inline and library
+Numscript orders carry `OrderTechnical.preparation_read_journal`.
 Admission records the library selector reads followed by each balance and
 metadata read in dependency resolution, including repeated calls. Library
 resolution uses only saves earlier in the batch. The journal stores separate
@@ -153,9 +153,9 @@ writes and leave audit and idempotency outcomes untouched.
 RC.7 always journals the selector reads of unresolved library references,
 including the final absent pointer or content. After a matching absence,
 apply consumes the entire journal before returning `NUMSCRIPT_NOT_FOUND`.
-Before capability activation a journal can verify this refusal only.
-Successfully prepared unmarked orders retain checkpoint verification.
-Deferred planning failures retain the checkpoints used to replan at apply.
+The journal field selects verification. Deferred planning failures retain
+the checkpoints used to replan at apply, and a checkpoint-only order can
+still use its checkpoint verifier.
 
 ## Layers 2 and 3 — resolution and loading (typed)
 

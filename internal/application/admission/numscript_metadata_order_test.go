@@ -35,7 +35,7 @@ func TestExecuteNumscriptOrderIsPlannedAndValidated(t *testing.T) {
 	overlay := newBulkOverlay()
 	needs, perOrder, err := admission.extractPreloadNeeds(t.Context(), orders, overlay)
 	require.NoError(t, err)
-	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(t.Context(), orders, overlay, needs, perOrder, false, false))
+	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(t.Context(), orders, overlay, needs, perOrder, false))
 }
 
 func TestExecuteNumscriptReferenceIsPlanned(t *testing.T) {
@@ -83,7 +83,7 @@ func TestExecuteNumscriptCoversCallerMetadataOutsideScript(t *testing.T) {
 	}}}}
 	needs, perOrder, err := admission.extractPreloadNeeds(t.Context(), orders, overlay)
 	require.NoError(t, err)
-	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(t.Context(), orders, overlay, needs, perOrder, false, false))
+	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(t.Context(), orders, overlay, needs, perOrder, false))
 
 	account := domain.AccountKey{LedgerName: testLedgerName, Account: "users:bob"}
 	metadata := domain.MetadataKey{AccountKey: account, Key: "tier"}
@@ -114,6 +114,6 @@ func TestNumscriptCompetingMetadataErrorsReachProposalPreparation(t *testing.T) 
 	overlay := newBulkOverlay()
 	needs, perOrder, err := admission.extractPreloadNeeds(context.Background(), orders, overlay)
 	require.NoError(t, err)
-	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrder, true, false))
+	require.NoError(t, admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrder, true))
 	require.False(t, order.GetTechnical().GetPreloadUnavailable())
 }
