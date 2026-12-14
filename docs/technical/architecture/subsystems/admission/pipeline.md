@@ -180,7 +180,7 @@ unkeyed order that admission does not predict to skip is still refused here,
 and so is a cancelled or timed-out request or a recovered Numscript panic. A
 keyed order that admission does not predict to skip and whose planning failure
 is state-dependent (after a balance or metadata read) keeps the
-`preload_unavailable` path instead. After the idempotency lookup, the FSM
+`PRELOAD_UNAVAILABLE` path instead. After the idempotency lookup, the FSM
 reaches that order at its position, runs the ledger checks and the reference
 check, and skips the order if its reference now exists. Otherwise it fails the
 batch with the retryable `PRELOAD_UNAVAILABLE`. A definitive failure of an

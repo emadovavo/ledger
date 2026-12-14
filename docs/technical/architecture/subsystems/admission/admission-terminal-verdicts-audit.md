@@ -69,7 +69,7 @@ the leader.
 | A21 | `admission.go:2665-2668` | Revert-target read failure. An absent target is forwarded, not refused | Storage I/O | Delayed | N |
 | A22 | `admission.go:2257-2259` | Revert journal binding without an observation | Invariant failure, unreachable | No | N |
 | A23 | `admission.go:2753-2755` | `CHECKPOINT_ORDER_NOT_LAST` | Request bytes | No | Q |
-| A24 | `admission.go:1910-1918` | `predictOrderSkip` read failure. Keyed: forwarded with `preload_unavailable`. Unkeyed: `DEPENDENCY_DISCOVERY_FAILED` reported as `KindValidation` | Storage I/O | Keyed: no | D (unkeyed I/O reported as a terminal validation error) |
+| A24 | `admission.go:1910-1918` | `predictOrderSkip` read failure. Keyed: forwarded with `PRELOAD_UNAVAILABLE`. Unkeyed: `DEPENDENCY_DISCOVERY_FAILED` reported as `KindValidation` | Storage I/O | Keyed: no | D (unkeyed I/O reported as a terminal validation error) |
 | A25 | `admission.go:2038-2041` → `2713-2714`, `2733-2734` | `NUMSCRIPT_NOT_FOUND` for `latest` or an exact version | Committed Numscript library | Yes: library purged by ledger deletion | F (fixed by [#2508](https://github.com/formancehq/ledger/pull/2508)) |
 | A26 | `admission.go:2691-2694`, `2704-2707`, `2728-2731` | Numscript library read failure | Storage I/O | Delayed | N |
 | A27 | `admission.go:1769-1775` | Recovered Numscript panic | Request bytes and the library binary | Only when skip-gated (A33) | Q |

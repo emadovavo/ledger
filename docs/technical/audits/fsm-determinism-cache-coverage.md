@@ -301,7 +301,7 @@ prove that its branch is contractually impossible or that it leaves a divergent
 or falsely successful result. Assertions must uniquely identify the intended
 failure branch.
 
-A forwarded order (`OrderTechnical.preload_unavailable`) is one such failure
+A forwarded order (the journal outcome `PRELOAD_UNAVAILABLE`) is one such failure
 prefix. Order processing fails it at its own position, before scope
 construction, overlay allocation and the skip matcher, so the earlier orders'
 staged writes form the discarded prefix and no skip whitelist can convert the

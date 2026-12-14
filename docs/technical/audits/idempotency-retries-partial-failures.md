@@ -41,7 +41,7 @@ regression alone cannot prove the historical retry behavior.
 ## Forwarded preload gaps inside a keyed batch
 
 Admission forwards a keyed order whose dependency discovery failed, marked
-`OrderTechnical.preload_unavailable`, so the FSM dedup gate can replay a frozen
+the journal outcome `PRELOAD_UNAVAILABLE`, so the FSM dedup gate can replay a frozen
 outcome. Without one, the batch executes in sequence and the forwarded order
 fails at its own position with the uncommitted `PRELOAD_UNAVAILABLE`. An order
 that whitelists `TRANSACTION_REFERENCE_CONFLICT` is checked against its
@@ -189,7 +189,7 @@ predicts the skip. A planning failure is forwarded with
 a `REPLAN` preparation journal, the keys planning read and their
 preparation journal when the skip is predicted, or when the request is keyed and
 admission would otherwise refuse the failure. A keyed state-dependent failure
-not predicted to skip keeps `preload_unavailable`: the FSM skips it when its
+not predicted to skip keeps `PRELOAD_UNAVAILABLE`: the FSM skips it when its
 reference was committed since admission and otherwise returns the retryable
 `PRELOAD_UNAVAILABLE`. An unkeyed request not predicted to skip is still
 refused at admission. Prove replay after deletion for a failure before

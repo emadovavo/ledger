@@ -256,7 +256,7 @@ starting an RC.7 member.
 
 The same stopped upgrade carries a change to an existing marker. An RC.7 FSM
 checks the transaction reference of an order marked
-`OrderTechnical.preload_unavailable` that whitelists
+the journal outcome `PRELOAD_UNAVAILABLE` that whitelists
 `TRANSACTION_REFERENCE_CONFLICT`, and skips it when the reference exists; an
 RC.6 FSM fails the batch with `PRELOAD_UNAVAILABLE` before that check. The
 drain applies every RC.6 entry under RC.6 before RC.7 starts. RC.6 committed no
@@ -357,7 +357,7 @@ required for the new transaction and Numscript metadata rule, not for `CreateLed
 
 Forwarded preload gaps also change apply at the same boundary without a
 capability. RC.4 rejects a keyed batch carrying an order marked
-`OrderTechnical.preload_unavailable` with the uncommitted `PRELOAD_UNAVAILABLE`
+the journal outcome `PRELOAD_UNAVAILABLE` with the uncommitted `PRELOAD_UNAVAILABLE`
 before executing any order. RC.5 executes the batch in sequence and fails the
 marked order at its own position, so an earlier definitive rejection is
 audited and frozen. RC.4 audited no such batch, so audit replay meets only

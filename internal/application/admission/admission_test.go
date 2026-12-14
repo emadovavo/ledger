@@ -1312,7 +1312,7 @@ func TestExtractNeededVolumes_Numscript(t *testing.T) {
 		// hasIdempotencyKey = true → forward instead of fail-fast.
 		err = admission.resolveScriptsAndEnrichNeeds(context.Background(), orders, overlay, needs, perOrderNeeds, true)
 		require.NoError(t, err)
-		require.True(t, orders[0].GetTechnical().GetPreloadUnavailable(),
+		require.Equal(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, orders[0].GetTechnical().GetPreparationReadJournal().GetOutcome(),
 			"a forwarded order must be marked preload_unavailable for the FSM guard")
 	})
 
@@ -1356,7 +1356,7 @@ func TestExtractNeededVolumes_Numscript(t *testing.T) {
 
 		var parseErr *domain.ErrNumscriptParse
 		require.ErrorAs(t, err, &parseErr, "definitive parse error must surface, not be forwarded")
-		require.False(t, orders[0].GetTechnical().GetPreloadUnavailable(),
+		require.NotEqual(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, orders[0].GetTechnical().GetPreparationReadJournal().GetOutcome(),
 			"a definitive error must NOT be marked preload_unavailable")
 	})
 

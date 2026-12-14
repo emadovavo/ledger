@@ -139,6 +139,9 @@ const (
 	// Admission could only plan up to a failure. Apply repeats planning
 	// after the usual idempotency and transaction-reference checks.
 	PreparationReadJournal_REPLAN PreparationReadJournal_Outcome = 1
+	// Admission could not prepare the order. The FSM may replay or skip its
+	// order, or reject it as retryable when it reaches the preparation gap.
+	PreparationReadJournal_PRELOAD_UNAVAILABLE PreparationReadJournal_Outcome = 2
 )
 
 // Enum value maps for PreparationReadJournal_Outcome.
@@ -146,10 +149,12 @@ var (
 	PreparationReadJournal_Outcome_name = map[int32]string{
 		0: "READY",
 		1: "REPLAN",
+		2: "PRELOAD_UNAVAILABLE",
 	}
 	PreparationReadJournal_Outcome_value = map[string]int32{
-		"READY":  0,
-		"REPLAN": 1,
+		"READY":               0,
+		"REPLAN":              1,
+		"PRELOAD_UNAVAILABLE": 2,
 	}
 )
 
@@ -309,20 +314,9 @@ type OrderTechnical struct {
 	// ValidateTransientVolumes) go through state.ScopeFactory.NewProposalScope
 	// instead, not through an "empty bits means admit all" convention.
 	CoverageBits []byte `protobuf:"bytes,1,opt,name=coverage_bits,json=coverageBits,proto3" json:"coverage_bits,omitempty"`
-	// preload_unavailable marks an order whose preload set admission could NOT
-	// build (e.g. Numscript dependency discovery failed against current state).
-	// Set only when the batch carries an idempotency key: admission forwards the
-	// order instead of failing fast, so the FSM decides — replay a frozen outcome
-	// if one exists, otherwise reject with ERROR_REASON_PRELOAD_UNAVAILABLE
-	// (retryable, NOT frozen). The FSM MUST NOT execute such an order (its
-	// script coverage is empty). It first checks the transaction reference of
-	// an order that whitelists TRANSACTION_REFERENCE_CONFLICT, and skips the
-	// order when the reference exists. See EN-1406. Generic on purpose: any
-	// future "preload could not be built" cause reuses this flag.
-	PreloadUnavailable bool `protobuf:"varint,2,opt,name=preload_unavailable,json=preloadUnavailable,proto3" json:"preload_unavailable,omitempty"`
 	// Exact logical reads in call order. Successful preparation can have zero
 	// reads. A failed preparation binds the reads that completed before failure.
-	PreparationReadJournal *PreparationReadJournal `protobuf:"bytes,3,opt,name=preparation_read_journal,json=preparationReadJournal,proto3" json:"preparation_read_journal,omitempty"`
+	PreparationReadJournal *PreparationReadJournal `protobuf:"bytes,2,opt,name=preparation_read_journal,json=preparationReadJournal,proto3" json:"preparation_read_journal,omitempty"`
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
 }
@@ -362,13 +356,6 @@ func (x *OrderTechnical) GetCoverageBits() []byte {
 		return x.CoverageBits
 	}
 	return nil
-}
-
-func (x *OrderTechnical) GetPreloadUnavailable() bool {
-	if x != nil {
-		return x.PreloadUnavailable
-	}
-	return false
 }
 
 func (x *OrderTechnical) GetPreparationReadJournal() *PreparationReadJournal {
@@ -6535,18 +6522,18 @@ const file_raft_cmd_proto_rawDesc = "" +
 	"\rledger_scoped\x18\x01 \x01(\v2\x17.raft.LedgerScopedOrderH\x00R\fledgerScoped\x12>\n" +
 	"\rsystem_scoped\x18\x02 \x01(\v2\x17.raft.SystemScopedOrderH\x00R\fsystemScoped\x122\n" +
 	"\ttechnical\x18\x03 \x01(\v2\x14.raft.OrderTechnicalR\ttechnicalB\x06\n" +
-	"\x04type\"\xbe\x01\n" +
+	"\x04type\"\x8d\x01\n" +
 	"\x0eOrderTechnical\x12#\n" +
-	"\rcoverage_bits\x18\x01 \x01(\fR\fcoverageBits\x12/\n" +
-	"\x13preload_unavailable\x18\x02 \x01(\bR\x12preloadUnavailable\x12V\n" +
-	"\x18preparation_read_journal\x18\x03 \x01(\v2\x1c.raft.PreparationReadJournalR\x16preparationReadJournal\"\x90\x01\n" +
+	"\rcoverage_bits\x18\x01 \x01(\fR\fcoverageBits\x12V\n" +
+	"\x18preparation_read_journal\x18\x02 \x01(\v2\x1c.raft.PreparationReadJournalR\x16preparationReadJournal\"\xa9\x01\n" +
 	"\x16PreparationReadJournal\x12\x14\n" +
 	"\x05reads\x18\x01 \x03(\fR\x05reads\x12>\n" +
-	"\aoutcome\x18\x02 \x01(\x0e2$.raft.PreparationReadJournal.OutcomeR\aoutcome\" \n" +
+	"\aoutcome\x18\x02 \x01(\x0e2$.raft.PreparationReadJournal.OutcomeR\aoutcome\"9\n" +
 	"\aOutcome\x12\t\n" +
 	"\x05READY\x10\x00\x12\n" +
 	"\n" +
-	"\x06REPLAN\x10\x01\"\xda\x06\n" +
+	"\x06REPLAN\x10\x01\x12\x17\n" +
+	"\x13PRELOAD_UNAVAILABLE\x10\x02\"\xda\x06\n" +
 	"\x11LedgerScopedOrder\x12\x16\n" +
 	"\x06ledger\x18\x01 \x01(\tR\x06ledger\x12.\n" +
 	"\x05apply\x18\x02 \x01(\v2\x16.raft.LedgerApplyOrderH\x00R\x05apply\x12>\n" +

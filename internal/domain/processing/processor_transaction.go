@@ -92,7 +92,7 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 		}
 	}
 
-	if ctx.PreloadUnavailable {
+	if ctx.PreparationOutcome == raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE {
 		return nil, domain.ErrPreloadUnavailable
 	}
 

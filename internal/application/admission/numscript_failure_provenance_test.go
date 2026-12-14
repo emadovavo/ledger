@@ -110,7 +110,7 @@ func TestForwardOrFail_ProvenanceClassification(t *testing.T) {
 
 		var businessErr *domain.BusinessError
 		require.ErrorAs(t, err, &businessErr, "an inline deterministic no-read failure must surface a terminal business error")
-		require.False(t, order.GetTechnical().GetPreloadUnavailable(),
+		require.NotEqual(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, order.GetTechnical().GetPreparationReadJournal().GetOutcome(),
 			"the order must NOT be forwarded as PRELOAD_UNAVAILABLE — that is the loop this fix stops")
 	})
 
@@ -146,7 +146,7 @@ send $amt (
 			"a deterministic scaling failure after a successful read must surface a terminal business error")
 		require.ErrorIs(t, err, domain.ErrNumscriptScalingUnsupported,
 			"the surfaced cause is the freezable scaling sentinel, not a retryable discovery error")
-		require.False(t, order.GetTechnical().GetPreloadUnavailable(),
+		require.NotEqual(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, order.GetTechnical().GetPreparationReadJournal().GetOutcome(),
 			"a read preceded the failure, but scaling is deterministic — it must NOT forward as PRELOAD_UNAVAILABLE (the loop this fix stops)")
 
 		keyed := scriptOrder(testLedgerName, script)
@@ -172,7 +172,7 @@ send $amt (
 
 			require.NoError(t, err, "a keyed reference must reach the FSM dedup gate")
 			require.Equal(t, raftcmdpb.PreparationReadJournal_REPLAN, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
-			require.False(t, order.GetTechnical().GetPreloadUnavailable(),
+			require.NotEqual(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, order.GetTechnical().GetPreparationReadJournal().GetOutcome(),
 				"a failure no state read caused would loop on PRELOAD_UNAVAILABLE")
 		})
 	}
@@ -210,7 +210,7 @@ send $amt (
 		require.ErrorAs(t, err, &execErr, "the terminal inline branch surfaces the real numscript cause")
 		var discoveryErr *domain.ErrDependencyDiscoveryFailed
 		require.NotErrorAs(t, err, &discoveryErr, "an inline no-read failure is never the retryable ErrDependencyDiscoveryFailed")
-		require.False(t, order.GetTechnical().GetPreloadUnavailable())
+		require.NotEqual(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
 	})
 
 	t.Run("latest reference no-read without key fails fast", func(t *testing.T) {
@@ -224,7 +224,7 @@ send $amt (
 
 		var execErr *domain.ErrNumscriptExecution
 		require.ErrorAs(t, err, &execErr, "without a key there is no frozen outcome to replay, so the cause surfaces")
-		require.False(t, order.GetTechnical().GetPreloadUnavailable())
+		require.NotEqual(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
 	})
 
 	t.Run("read-then-fail with key forwards", func(t *testing.T) {
@@ -236,7 +236,7 @@ send $amt (
 		err := runResolveProvenance(t, admission, []*raftcmdpb.Order{order}, true)
 
 		require.NoError(t, err, "a state-dependent (read-attempted) failure with a key must be forwarded")
-		require.True(t, order.GetTechnical().GetPreloadUnavailable(),
+		require.Equal(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, order.GetTechnical().GetPreparationReadJournal().GetOutcome(),
 			"resolution attempted a mutable metadata read, so with a key it forwards as PRELOAD_UNAVAILABLE")
 	})
 
@@ -250,7 +250,7 @@ send $amt (
 
 		var execErr *domain.ErrNumscriptExecution
 		require.ErrorAs(t, err, &execErr, "without a key the metadata miss surfaces as the client error it is")
-		require.False(t, order.GetTechnical().GetPreloadUnavailable())
+		require.NotEqual(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
 	})
 }
 
@@ -309,7 +309,7 @@ send $x (
 			require.False(t, forwarded, "a panic must never be forwarded (hasKey=%v)", hasKey)
 			var businessErr *domain.BusinessError
 			require.ErrorAs(t, err, &businessErr)
-			require.False(t, order.GetTechnical().GetPreloadUnavailable(),
+			require.NotEqual(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, order.GetTechnical().GetPreparationReadJournal().GetOutcome(),
 				"a panic must never be softened to PRELOAD_UNAVAILABLE — invariant #7 (hasKey=%v)", hasKey)
 		}
 	})
@@ -337,7 +337,7 @@ send $x (
 			require.False(t, forwarded, "cancellation must not forward even with a read attempted + key (%v)", ctxErr)
 			var businessErr *domain.BusinessError
 			require.ErrorAs(t, err, &businessErr)
-			require.False(t, order.GetTechnical().GetPreloadUnavailable(),
+			require.NotEqual(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, order.GetTechnical().GetPreparationReadJournal().GetOutcome(),
 				"a cancellation must never be softened to PRELOAD_UNAVAILABLE (%v)", ctxErr)
 		}
 	})
@@ -356,7 +356,7 @@ send $x (
 		require.ErrorAs(t, err, &businessErr)
 		require.Equal(t, sentinel, businessErr.Err,
 			"a freezable validation failure surfaces the real sentinel, not the generic discovery error")
-		require.False(t, order.GetTechnical().GetPreloadUnavailable())
+		require.NotEqual(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
 	})
 
 	t.Run("freezable failure with key is returned whatever the selector", func(t *testing.T) {
@@ -373,7 +373,7 @@ send $x (
 
 			require.False(t, forwarded)
 			require.ErrorIs(t, err, domain.ErrEmptyTransaction)
-			require.False(t, order.GetTechnical().GetPreloadUnavailable())
+			require.NotEqual(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
 		}
 	})
 
@@ -401,7 +401,7 @@ send $x (
 			forwarded, err := admission.classifyResolutionFailure(order, cause, false, tc.hasKey)
 
 			require.Equal(t, tc.wantForwards, forwarded, tc.name)
-			require.Equal(t, tc.wantForwards, order.GetTechnical().GetPreloadUnavailable(), tc.name)
+			require.Equal(t, tc.wantForwards, order.GetTechnical().GetPreparationReadJournal().GetOutcome() == raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, tc.name)
 
 			if tc.wantForwards {
 				require.NoError(t, err, tc.name)
@@ -428,6 +428,6 @@ send $x (
 		require.False(t, forwarded)
 		var businessErr *domain.BusinessError
 		require.ErrorAs(t, err, &businessErr)
-		require.False(t, order.GetTechnical().GetPreloadUnavailable())
+		require.NotEqual(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, order.GetTechnical().GetPreparationReadJournal().GetOutcome())
 	})
 }

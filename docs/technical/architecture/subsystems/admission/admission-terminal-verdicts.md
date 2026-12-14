@@ -70,7 +70,7 @@ order. Three forms exist:
 - Plain forwarding: the order carries its declared coverage and the FSM reaches
   the verdict itself (metadata limits, a missing Numscript reference under
   [#2508](https://github.com/formancehq/ledger/pull/2508)).
-- Marker forwarding: `OrderTechnical.preload_unavailable` tells the FSM that
+- Marker forwarding: a `PRELOAD_UNAVAILABLE` journal tells the FSM that
   preparation did not complete. A frozen key replays; otherwise the FSM returns
   the retryable, unaudited `PRELOAD_UNAVAILABLE`. This form is correct only when
   a later attempt can complete preparation. Otherwise a fresh request loops on
@@ -102,7 +102,7 @@ business proposal in this order:
    through.
 8. **Orders, in sequence** (`Processor.processOrders`,
    `internal/domain/processing/processor.go`). For each order:
-   1. **`preload_unavailable` marker**: an order that carries it fails the
+   1. **`PRELOAD_UNAVAILABLE` marker**: an order that carries it fails the
       batch here with `PRELOAD_UNAVAILABLE` (uncommitted, HLC restored), after
       every earlier order ran. An order that can skip on its transaction
       reference goes on to the next step instead and fails the same way right
@@ -283,7 +283,7 @@ attempt and refuses it with `NUMSCRIPT_COMPILE_ERROR`. On the FSM side, no
 branch can commit the batch without compiling this order: skip matching is not
 opted in, and the dedup gate is excluded by the quantifier. Ledger deletion,
 ledger absence, a reference conflict and an earlier order's failure all refuse
-the batch, which is reason precedence. `preload_unavailable` commits nothing. No
+the batch, which is reason precedence. `PRELOAD_UNAVAILABLE` commits nothing. No
 attempt carrying these bytes can commit, so the verdict qualifies.
 
 ## What forwarding costs

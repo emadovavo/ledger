@@ -1744,12 +1744,12 @@ func orderTechnical(order *raftcmdpb.Order) *raftcmdpb.OrderTechnical {
 	return order.GetTechnical()
 }
 
-// markPreloadUnavailable stamps the OrderTechnical PreloadUnavailable flag — the
-// only mutation permitted on an accepted order before audit capture (invariant
-// #10 exempts OrderTechnical) — and reports forwarded=true so the caller
-// forwards the order to the FSM replay gate.
+// markPreloadUnavailable records a preparation gap and reports forwarded=true
+// so the caller submits the order to the FSM replay gate.
 func (a *Admission) markPreloadUnavailable(order *raftcmdpb.Order) bool {
-	orderTechnical(order).PreloadUnavailable = true
+	orderTechnical(order).PreparationReadJournal = &raftcmdpb.PreparationReadJournal{
+		Outcome: raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE,
+	}
 
 	return true
 }

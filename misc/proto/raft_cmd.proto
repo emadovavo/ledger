@@ -53,20 +53,9 @@ message OrderTechnical {
   // ValidateTransientVolumes) go through state.ScopeFactory.NewProposalScope
   // instead, not through an "empty bits means admit all" convention.
   bytes coverage_bits = 1;
-  // preload_unavailable marks an order whose preload set admission could NOT
-  // build (e.g. Numscript dependency discovery failed against current state).
-  // Set only when the batch carries an idempotency key: admission forwards the
-  // order instead of failing fast, so the FSM decides — replay a frozen outcome
-  // if one exists, otherwise reject with ERROR_REASON_PRELOAD_UNAVAILABLE
-  // (retryable, NOT frozen). The FSM MUST NOT execute such an order (its
-  // script coverage is empty). It first checks the transaction reference of
-  // an order that whitelists TRANSACTION_REFERENCE_CONFLICT, and skips the
-  // order when the reference exists. See EN-1406. Generic on purpose: any
-  // future "preload could not be built" cause reuses this flag.
-  bool preload_unavailable = 2;
   // Exact logical reads in call order. Successful preparation can have zero
   // reads. A failed preparation binds the reads that completed before failure.
-  PreparationReadJournal preparation_read_journal = 3;
+  PreparationReadJournal preparation_read_journal = 2;
 }
 
 // PreparationReadJournal reuses the order's coverage for access control.
@@ -80,6 +69,9 @@ message PreparationReadJournal {
     // Admission could only plan up to a failure. Apply repeats planning
     // after the usual idempotency and transaction-reference checks.
     REPLAN = 1;
+    // Admission could not prepare the order. The FSM may replay or skip its
+    // order, or reject it as retryable when it reaches the preparation gap.
+    PRELOAD_UNAVAILABLE = 2;
   }
   Outcome outcome = 2;
 }

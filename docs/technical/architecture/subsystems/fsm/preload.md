@@ -155,6 +155,13 @@ failure after consuming the entire journal. An input or sequence mismatch
 and a plan that now succeeds return `STALE_INPUTS_RESOLUTION`. A malformed
 journal entry returns `INVALID_EXECUTION_PLAN`.
 
+A preparation gap is carried as a `PRELOAD_UNAVAILABLE` journal with no
+reads. A retained outcome takes precedence. Otherwise apply reaches the
+order in batch order, checks any eligible transaction-reference skip, and
+returns a retryable preparation error if the order cannot skip. The
+`READY` outcome covers a verified preparation or a missing library
+selector. `REPLAN` selects the failure path above.
+
 ## Layers 2 and 3 — resolution and loading (typed)
 
 `internal/infra/plan/attribute_resolvers.go` holds a `map[byte]attrResolver`, with **12** registered `dal.SubAttr*` codes:

@@ -52,14 +52,10 @@ type Context struct {
 
 	// Per-order — set by the dispatcher before calling the handler.
 	Scope Scope
-	// PreparationReads verifies the order's selector miss or full preparation.
+	// PreparationReads verifies the logical reads bound by admission.
 	PreparationReads *domain.PreparationReadJournal
 
-	// PreloadUnavailable is set when admission forwarded THIS order without
-	// planning its script (from OrderTechnical). Nothing past the order's
-	// transaction reference check is covered.
-	PreloadUnavailable bool
-
+	// PreparationOutcome selects execution, re-planning, or a preparation gap.
 	PreparationOutcome raftcmdpb.PreparationReadJournal_Outcome
 
 	// batchInitialNextTxID is the NextTransactionId each ledger carried before
@@ -298,10 +294,12 @@ func (p *RequestProcessor) processOrders(orders []*raftcmdpb.Order, scopeFactory
 		// rejection wins over this preparation gap. An order that can skip on
 		// its transaction reference goes on to its handler, which checks the
 		// reference and then fails the same way: that check reads only keys
-		// the request itself declares. The flag is part of the committed
-		// order bytes, so every voter reaches the same verdict.
-		if order.GetTechnical().GetPreloadUnavailable() && !skipsOnReferenceConflict(order) {
-			return nil, domain.ErrPreloadUnavailable
+		// the request itself declares.
+		journal := order.GetTechnical().GetPreparationReadJournal()
+		if !auditReplay && journal.GetOutcome() == raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE {
+			if failure := preparationGapVerdict(order, journal); failure != nil {
+				return nil, failure
+			}
 		}
 
 		orderScope, scopeErr := scopeFactory.NewScope(order.GetTechnical().GetCoverageBits())
@@ -517,7 +515,6 @@ func HashOrders(orders []*raftcmdpb.Order) []byte {
 //     so the same order in a different batch would otherwise serialize differently.
 //   - preparation_read_journal: ordered admission-time read evidence used
 //     by new orders to detect a change before the next dependent query.
-//   - preload_unavailable: an admission-forwarding marker, never logical identity.
 //
 // out is marshalled into buf[:0] (grown as needed) and returned; reuse it as buf
 // on the next call to amortize allocations. Pass nil to allocate a fresh slice
@@ -574,7 +571,6 @@ func (p *RequestProcessor) ProcessOrder(order *raftcmdpb.Order, s Scope) (*commo
 // handlers; system-scoped handlers don't receive it.
 func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Context) (*commonpb.LogPayload, domain.Describable) {
 	ctx.Scope = s
-	ctx.PreloadUnavailable = order.GetTechnical().GetPreloadUnavailable()
 	ctx.PreparationOutcome = raftcmdpb.PreparationReadJournal_READY
 	ctx.PreparationReads = nil
 	if journal := order.GetTechnical().GetPreparationReadJournal(); journal != nil && !ctx.auditReplay {
@@ -584,18 +580,22 @@ func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Co
 		scripted := create.GetNumscriptReference() != nil ||
 			(len(create.GetPostings()) == 0 && create.GetScript().GetPlain() != "") ||
 			execute.GetNumscriptReference() != nil || execute.GetScript().GetPlain() != ""
-		if (!scripted && apply.GetRevertTransaction() == nil) || ctx.PreloadUnavailable {
-			return nil, &domain.ErrInvalidExecutionPlan{Reason_: "preparation journal has an incompatible order"}
-		}
 		ctx.PreparationOutcome = journal.GetOutcome()
 		switch ctx.PreparationOutcome {
 		case raftcmdpb.PreparationReadJournal_READY:
+			if !scripted && apply.GetRevertTransaction() == nil {
+				return nil, &domain.ErrInvalidExecutionPlan{Reason_: "preparation journal has an incompatible order"}
+			}
 			ctx.PreparationReads = domain.VerifyPreparationReads(journal.GetReads())
 		case raftcmdpb.PreparationReadJournal_REPLAN:
 			if !scripted {
 				return nil, &domain.ErrInvalidExecutionPlan{Reason_: "only scripted orders can request re-planning"}
 			}
 			ctx.PreparationReads = domain.ReplanPreparationReads(journal.GetReads())
+		case raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE:
+			if failure := preparationGapVerdict(order, journal); failure != nil {
+				return nil, failure
+			}
 		default:
 			return nil, &domain.ErrInvalidExecutionPlan{Reason_: "unknown preparation journal outcome"}
 		}
@@ -612,6 +612,19 @@ func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Co
 	default:
 		return nil, &domain.ErrInvalidOrderType{TypeName: fmt.Sprintf("%T", order.GetType())}
 	}
+}
+
+// preparationGapVerdict rejects a gap before any scoped reads. An order
+// eligible to skip on its reference reaches that check first.
+func preparationGapVerdict(order *raftcmdpb.Order, journal *raftcmdpb.PreparationReadJournal) domain.Describable {
+	if len(journal.GetReads()) != 0 {
+		return &domain.ErrInvalidExecutionPlan{Reason_: "preload-unavailable journal carries preparation reads"}
+	}
+	if !skipsOnReferenceConflict(order) {
+		return domain.ErrPreloadUnavailable
+	}
+
+	return nil
 }
 
 // processLedgerScoped dispatches a ledger-scoped order payload. It

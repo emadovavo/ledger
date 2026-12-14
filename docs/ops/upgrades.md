@@ -329,9 +329,9 @@ as fatal. Deferred planning failures use the journal to verify their reads befor
 Schema 4 requires the fresh-storage cutover for RC.7. Stop
 every RC.6 voter, retain its data and WAL volumes only for rollback, and start
 RC.7 on separate empty volumes. RC.7 removes the Numscript aggregate input
-hash, input checkpoints, and standalone revert digest. The remaining
-`OrderTechnical` fields use tags 1 through 3. The journal outcome selects
-re-planning for deferred failures. Earlier RC.7
+hash, input checkpoints, and standalone revert digest. The compact `OrderTechnical` carries only `coverage_bits` (tag 1) and
+`preparation_read_journal` (tag 2). The journal outcome selects
+re-planning or a preload gap. Earlier RC.7
 development builds with the previous layout also need separate empty data
 and WAL directories when moving to this layout. The same applies to development
 clusters that activated the experimental preparation journal capability.
@@ -977,8 +977,8 @@ decided at apply. A definitive failure is audited and frozen under the key. A
 failure the FSM cannot commit, such as an unclassified compile error, rejects
 the batch without an audit entry and leaves the key free, as admission's
 refusal did on RC.6. A keyed state-dependent failure (after a balance or
-metadata read), when the skip is not predicted, is still forwarded as
-`preload_unavailable`. RC.7 voters check the order's transaction reference
+metadata read), when the skip is not predicted, is forwarded with a
+`PRELOAD_UNAVAILABLE` journal. RC.7 voters check the order's transaction reference
 before they fail it: a reference committed since admission skips the order,
 and only a free one rejects the batch with the retryable
 `PRELOAD_UNAVAILABLE`. The ledger checks run first, so a deleted or missing

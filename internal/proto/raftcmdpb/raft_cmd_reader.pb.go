@@ -122,7 +122,6 @@ func NewOrderListReader(s []*Order) OrderListReader { return orderListReadonly(s
 // Call Mutate() to obtain a mutable clone.
 type OrderTechnicalReader interface {
 	GetCoverageBits() []byte
-	GetPreloadUnavailable() bool
 	GetPreparationReadJournal() PreparationReadJournalReader
 	Mutate() *OrderTechnical
 }
@@ -131,10 +130,6 @@ type orderTechnicalReadonly OrderTechnical
 
 func (r *orderTechnicalReadonly) GetCoverageBits() []byte {
 	return bytes.Clone((*OrderTechnical)(r).GetCoverageBits())
-}
-
-func (r *orderTechnicalReadonly) GetPreloadUnavailable() bool {
-	return (*OrderTechnical)(r).GetPreloadUnavailable()
 }
 
 func (r *orderTechnicalReadonly) GetPreparationReadJournal() PreparationReadJournalReader {
