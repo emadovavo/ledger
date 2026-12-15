@@ -149,6 +149,12 @@ still traverses the coverage gate. After the journal is consumed, the VM
 executes through the covered scope. Both journal rejections discard staged
 writes and leave audit and idempotency outcomes untouched.
 
+For an empty journal, the FSM can reuse a successful verification of the same
+script text without variables or force. An empty verifier refuses every
+lookup before consulting state, so the cached result applies across ledgers.
+Cache misses perform the same verification, and the VM still uses the covered
+scope.
+
 RC.7 always journals the selector reads of unresolved library references,
 including the final absent pointer or content. After a matching absence,
 apply consumes the entire journal before returning `NUMSCRIPT_NOT_FOUND`.

@@ -59,6 +59,11 @@ func (j *PreparationReadJournal) Reads() [][]byte {
 	return j.reads
 }
 
+// IsEmptyVerification reports whether a ready journal declares no reads.
+func (j *PreparationReadJournal) IsEmptyVerification() bool {
+	return j.verifying && !j.replanning && len(j.reads) == 0
+}
+
 type PreparationRead struct {
 	journal     *PreparationReadJournal
 	fingerprint []byte
