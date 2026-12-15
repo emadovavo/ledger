@@ -4,7 +4,6 @@ import (
 	"container/list"
 	"context"
 	"sync"
-	"sync/atomic"
 
 	"github.com/zeebo/xxh3"
 	"go.opentelemetry.io/otel/attribute"
@@ -51,9 +50,6 @@ type lruEntry struct {
 	compileOnce sync.Once
 	compiled    *compiledProgram
 	compileErr  domain.Describable
-
-	// A successful resolution with no variables, force or journaled reads.
-	verifiedWithoutReads atomic.Bool
 }
 
 // compiledProgram is the script-dependent half of a local compile: the VM
