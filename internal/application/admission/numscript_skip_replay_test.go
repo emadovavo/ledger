@@ -245,11 +245,9 @@ func TestAdmitUnplannableSkippableScriptSkipsOnConcurrentReference(t *testing.T)
 	require.Equal(t, 1, got.logs)
 }
 
-// TestAdmitUnplannableSkippableScriptIsStaleWhenInputChanges covers an input
-// that changes between admission and apply: the failure admission observed is
-// no longer proven, so the order is rejected as retryable, unaudited, and the
-// retry reaches the definitive refusal.
-func TestAdmitUnplannableSkippableScriptIsStaleWhenInputChanges(t *testing.T) {
+// A compile failure is independent of the balance the VM would read.
+// The deferred failure is audited at apply and then retained under the key.
+func TestAdmitSkippableCompileFailureIsIndependentOfBalanceChange(t *testing.T) {
 	t.Parallel()
 	h := newMetadataReplayHarness(t)
 	ctx := attributedTestContext(context.Background())
@@ -273,12 +271,12 @@ func TestAdmitUnplannableSkippableScriptIsStaleWhenInputChanges(t *testing.T) {
 	require.NoError(t, <-fundDone)
 	audit := h.machine.State.NextAuditSequenceID
 	applyScript()
-	require.ErrorIs(t, <-scriptDone, domain.ErrStaleInputsResolution)
-	require.Equal(t, audit, h.machine.State.NextAuditSequenceID, "the stale rejection is not audited")
+	require.ErrorIs(t, <-scriptDone, domain.ErrNumscriptScalingUnsupported)
+	require.Equal(t, audit+1, h.machine.State.NextAuditSequenceID)
 
 	h.pendingApplies = nil
 	_, err := h.admission.Admit(ctx, request)
-	var failure domain.SerializableError
+	var failure *domain.ReplayedFailure
 	require.ErrorAs(t, err, &failure)
 	require.Equal(t, domain.ErrNumscriptScalingUnsupported.Reason(), failure.Reason())
 	require.Equal(t, audit+1, h.machine.State.NextAuditSequenceID)

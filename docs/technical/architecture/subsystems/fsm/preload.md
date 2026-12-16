@@ -98,12 +98,12 @@ An observation can be wrong by the time apply runs. Admission reads the local st
 
 Re-deriving from an already-declared key is what keeps this from widening the read horizon: a revert's `TransactionState` is declared unconditionally by `addTransactionTargetNeeds`, so the comparison needs no new coverage and always runs before the volume reads.
 
-Numscript orders bind each read in the [preparation journal](#ordered-preparation-reads).
-Apply checks the key against the next call and compares its value before the
-resolver follows it. A changed value is retryable. A matching read still
-requires its declared coverage. Revert verification binds the target ID and
-ordered postings before any volume read. Audit replay derives the postings
-from replayed business state.
+The [preparation journal](#ordered-preparation-reads) lets Numscript apply
+use current values while its accesses stay covered. A change that leads to
+a new uncovered key triggers a retry before lookup. Library selectors and
+deferred planning verify observations strictly. Revert verification binds
+the target ID and ordered postings before any volume read. Audit replay
+derives the postings from replayed business state.
 
 That is a different thing from the `attrCode` → resolver registry described in the next section, which **is** central. Conflating the two is what made the older wording confusing:
 
@@ -133,30 +133,44 @@ reach live preparation in the FSM must carry
 `INVALID_EXECUTION_PLAN` after retained idempotency outcomes and eligible
 transaction-reference skips. Audit replay derives preparation from business
 intent and does not require the Raft journal.
-Admission records the library selector reads followed by each balance and
-metadata read in dependency resolution, including repeated calls. Library
-resolution uses only saves earlier in the batch. The journal stores separate
-16-byte BLAKE3 fingerprints of the typed key and its observed value. It
-distinguishes absence from a present empty value. An empty journal represents
-a completed preparation with zero reads.
+Admission compiles the script and runs a single VM simulation against the
+state predicted at this order's position in the batch. The preloads cover
+the VM reads and the keys needed for its outputs. `EXECUTION_READY` journals
+the library selector reads, the VM's balance and metadata reads, and the
+volume and account-metadata effects when the VM observed mutable inputs.
+A simulated business failure can leave only the completed VM reads in the
+journal. For storage read failures, admission treats the incomplete simulation
+as a preparation gap. An empty trace is valid for a static inline script.
+Each entry contains separate 16-byte BLAKE3 fingerprints of the typed key and
+its observed value. Absence and a present empty value are distinct.
 
-The FSM starts verification after idempotency lookup and the ledger and
-transaction-reference checks. It compares call identity before lookup and the
-observation before returning the value to the resolver. A different call or an
-incomplete sequence is `INVALID_EXECUTION_PLAN`. A changed observation is
-`STALE_INPUTS_RESOLUTION`, including a changed `latest` pointer. Each lookup
-still traverses the coverage gate. After the journal is consumed, the VM
-executes through the covered scope. Both journal rejections discard staged
-writes and leave audit and idempotency outcomes untouched.
+After idempotency lookup and the ledger and transaction-reference checks, the
+FSM verifies library selectors exactly. Library resolution sees saves earlier
+in the batch. A changed pointer or content observation yields
+`STALE_INPUTS_RESOLUTION` before following it.
+
+For `EXECUTION_READY`, the FSM verifies the trace during a single VM execution.
+The VM uses the current covered values. If an observation changed, the VM may
+take a different path using keys already covered for that order. A newly
+reached key outside both the trace and coverage yields
+`STALE_INPUTS_RESOLUTION` before it is read. An expected key missing from
+coverage reaches the gate and yields `COVERAGE_MISS`. The FSM verifies
+each output access at the point where it reads posting volumes or writes
+account metadata. An earlier coverage miss takes precedence over a later
+uncovered effect. A trace mismatch without an observed change or a malformed
+entry reached by the verifier yields
+`INVALID_EXECUTION_PLAN`. Uncommitted rejections discard staged writes and
+leave audit and idempotency outcomes untouched.
 
 RC.7 always journals the selector reads of unresolved library references,
 including the final absent pointer or content. After a matching absence,
 apply consumes the entire journal before returning `NUMSCRIPT_NOT_FOUND`.
 Deferred planning failures carry their selector reads and the exact prefix
 of preparation reads completed before the failure. After the usual prologue,
-the FSM repeats planning without running the VM. It can return the reproduced
-failure after consuming the entire journal. An input or sequence mismatch
-and a plan that now succeeds return `STALE_INPUTS_RESOLUTION`. A malformed
+the FSM repeats compilation and, if compilation succeeds, runs the VM
+without staging its effects. It can return the reproduced failure after
+consuming the entire journal. An input or sequence mismatch and a script
+that now succeeds return `STALE_INPUTS_RESOLUTION`. A malformed
 journal entry returns `INVALID_EXECUTION_PLAN`. A matching call whose key is
 undeclared propagates `COVERAGE_MISS` from the coverage gate.
 
@@ -164,8 +178,10 @@ A preparation gap is carried as a `PRELOAD_UNAVAILABLE` journal with no
 reads. A retained outcome takes precedence. Otherwise apply reaches the
 order in batch order, checks any eligible transaction-reference skip, and
 returns a retryable preparation error if the order cannot skip. The
-`READY` outcome covers a verified preparation or a missing library
-selector. `REPLAN` selects the failure path above.
+`READY` outcome covers strict selector verification for a missing reference,
+and the revert target check. `REPLAN` selects the failure path above. The
+`EXECUTION_READY` outcome adds a Raft enum value to the same journal field.
+It ships at the RC.7 stopped cutover. RC.6 voters cannot apply it.
 
 Admission records at most 16,384 reads in one scripted order and 524,288
 across the scripted orders in a batch. Each completed call takes 34 wire

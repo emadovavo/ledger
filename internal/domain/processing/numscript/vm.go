@@ -41,6 +41,14 @@ func compileScript(entry *lruEntry, vars map[string]string) (out *CompiledScript
 
 	encodedVars, encErr := compiled.varsEncoder.Encode(vars)
 	if encErr != nil {
+		if missing, ok := errors.AsType[numscriptlib.CompilerMissingVariable](encErr); ok {
+			return nil, domain.NewNumscriptExecution(encErr.Error(), &commonpb.FailureDetails{
+				Kind: &commonpb.FailureDetails_NumscriptMissingVariable{
+					NumscriptMissingVariable: &commonpb.NumscriptMissingVariableDetails{Name: new(missing.Name)},
+				},
+			})
+		}
+
 		return nil, mapCompilerError(encErr)
 	}
 

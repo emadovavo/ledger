@@ -1002,6 +1002,7 @@ func TestExtractNeededVolumes_Numscript(t *testing.T) {
 		t.Parallel()
 		store := createTestStore(t)
 		admission, _ := createTestAdmission(t, store)
+		writeVolume(t, admission, testLedgerName, "users:alice", "USD/2", 1000, 0)
 
 		orders := []*raftcmdpb.Order{
 			{

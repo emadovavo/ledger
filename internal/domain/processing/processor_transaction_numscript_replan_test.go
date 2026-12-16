@@ -12,15 +12,8 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 )
 
-// replanScript reads @wallet's balance while binding its variable, then
-// reaches a scaling source, which planning rejects whatever the balance.
-const replanScript = `
-	vars { monetary $amt = balance(@wallet, USD/2) }
-	send $amt (
-		source = @wallet with scaling through @pool
-		destination = @out
-	)
-`
+// replanScript observes the wallet before failing for insufficient funds.
+const replanScript = `send [USD/2 5000] (source = @wallet destination = @out)`
 
 var replanWalletKey = domain.NewVolumeKey("test", "wallet", "USD/2", "")
 
@@ -40,11 +33,11 @@ func replanAdmissionReads(t *testing.T, input uint64) [][]byte {
 	setupVolumesStub(mockStore).expectGet(replanWalletKey, replanWalletVolume(input), nil)
 
 	var journal domain.PreparationReadJournal
-	_, err := numscript.DiscoverNumscriptDependenciesWithJournal(
+	_, err := numscript.PrepareNumscriptDependencies(
 		numscript.NewNumscriptCache(16), replanScript, nil, "test",
 		&scopeValueSource{store: mockStore, ledgerName: "test"}, false, &journal,
 	)
-	require.ErrorIs(t, err, domain.ErrNumscriptScalingUnsupported)
+	require.NoError(t, err)
 	require.Len(t, journal.Reads(), 1)
 
 	return journal.Reads()
@@ -68,7 +61,7 @@ func TestReplan_SameInputsReproduceAdmissionFailure(t *testing.T) {
 	setupVolumesStub(mockStore).expectGet(replanWalletKey, replanWalletVolume(1000), nil)
 
 	err := replan(t, mockStore, replanScript, nil, expected)
-	require.ErrorIs(t, err, domain.ErrNumscriptScalingUnsupported)
+	require.ErrorAs(t, err, new(*domain.ErrInsufficientFunds))
 }
 
 // TestReplan_FailureBeforeAnyReadNeedsNoInput covers a failure of the script
@@ -81,7 +74,7 @@ func TestReplan_FailureBeforeAnyReadNeedsNoInput(t *testing.T) {
 	err := replan(t, mockStore, "vars { monetary $m }\nsend $m (source = @world destination = @out)", map[string]string{"m": "@world"}, nil)
 	require.NotNil(t, err)
 	require.NotErrorIs(t, err, domain.ErrStaleInputsResolution)
-	require.Equal(t, domain.ErrReasonNumscriptExecutionError, err.Reason())
+	require.Equal(t, domain.ErrReasonNumscriptCompileError, err.Reason())
 }
 
 // TestReplan_ChangedInputIsStale covers a value that moved since admission:

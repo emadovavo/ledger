@@ -75,6 +75,9 @@ message PreparationReadJournal {
     // Admission hit a read budget. Apply returns the limit after the
     // transaction prologue if neither replay nor a skip takes precedence.
     READ_LIMIT_EXCEEDED = 3;
+    // Selector observations are followed by the VM's ordered accesses.
+    // Apply verifies them as it executes the script.
+    EXECUTION_READY = 4;
   }
   Outcome outcome = 2;
   ExecutionPlanLimit limit_exceeded = 3;

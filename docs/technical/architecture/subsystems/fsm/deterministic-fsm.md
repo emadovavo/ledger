@@ -325,36 +325,17 @@ Admission runs outside FSM apply:
 
 To decide Preload correctly, Admission needs **ahead-of-time** information about which accounts require base values and metadata.
 
-The dependency discovery uses the upstream **`ResolveDependencies`** API via `DiscoverNumscriptDependencies` (in `internal/domain/processing/numscript/discover.go`). It replaces the previous emulation-based approach (the old `emulate.go` / `discoveryStore` that returned infinite balances and rejected `meta()`): var origins and posting selectors are resolved against a real `ValueSource` reading the admission-time Pebble snapshot, so `meta()` is honoured, every `oneof` branch is explored, and multiple `send` blocks are supported.
+Admission runs one Numscript VM simulation against the batch overlay.
+The VM reads balances and metadata through a recording value source.
+The reads and the keys needed for the VM's outputs determine the preload
+coverage. The simulation also supplies the balance deltas and metadata
+writes needed to prepare later orders.
 
-#### 7.2.1 Discovery Approach
-
-`DiscoverNumscriptDependenciesWithJournal` records reads through a `numscript.Store`-backed `ValueSource`:
-
-- `Balance(account, asset)` returns the `(input − output)` balance from the snapshot (a fresh account resolves to zero). Under `force`, the store short-circuits to `MaxForceBalance` (`2^256`) so bounded sources still resolve without reading real balances.
-- `Metadata(account, key)` returns the verbatim stored value and a presence flag; `meta()` reads are recorded, not rejected.
-- Balances are keyed by color. Scope-qualified reads are rejected with `domain.ErrScopedBalanceUnsupported`.
-- Each completed read records the typed key and observed value in call order. The FSM verifies these reads and returns `domain.ErrStaleInputsResolution` when an observation has changed.
-
-```go
-func DiscoverNumscriptDependencies(
-    cache *NumscriptCache,
-    script string,
-    vars map[string]string,
-    ledgerName string,
-    source ValueSource,
-    force bool,
-) (*DiscoveryResult, error)
-```
-
-The `DiscoveryResult` contains:
-- `ReadVolumes`: `(account, asset)` balances resolution consulted (bounded sources, capped/allotment amounts, `balance()`/`overdraft()` in vars or selectors);
-- `WriteVolumes`: `(account, asset)` pairs the script credits or debits (sources — including unbounded ones — and destinations); a key can be in both;
-- `ReadMetadata`: `(account, key)` entries `meta()` consulted;
-- `WriteMetadata`: `(account, key)` entries `set_account_meta` writes;
-- `NetBalanceDeltas` / `MetadataWrites`: the script's would-be effects, used to layer an earlier order's writes into a later same-batch order's resolution (EN-1406 P1-1, intra-batch effect accumulation — see the Numscript contributing doc).
-
-Admission preloads the union of `ReadVolumes` and `WriteVolumes` (and `ReadMetadata`/`WriteMetadata`) so the FSM apply path reads and mutates every touched key from cache.
+Scope-qualified reads and effects are rejected when reached during
+execution. Balances are keyed by color. With `force`, the VM returns the
+synthetic maximum balance and continues to read real metadata. For
+`EXECUTION_READY`, apply uses current covered inputs and verifies effects
+at their scoped accesses. See [ordered preparation reads](preload.md#ordered-preparation-reads).
 
 ### 7.3 Deterministic Preload decision rule
 

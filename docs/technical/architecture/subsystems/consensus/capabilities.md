@@ -371,9 +371,11 @@ an undeclared balance before the historical aggregate hash can be compared;
 RC.6 rejects that coverage miss as fatal. RC.7 uses
 `OrderTechnical.preparation_read_journal` at tag 2 as its Raft marker.
 Each completed call adds a 16-byte typed call fingerprint and a 16-byte
-observation fingerprint, including repeated calls. Apply checks call identity
-before the gated lookup and the observation before following each dependency.
-Audit stores the business intent independently of this marker.
+observation fingerprint, including repeated calls. Selectors and re-execution
+of deferred preparation failures compare observations strictly. The `EXECUTION_READY` outcome
+verifies the VM trace during execution and permits changed values while the
+order's coverage still authorizes each access. Audit stores the business
+intent independently of this marker.
 The [preparation journal contract](../fsm/preload.md#ordered-preparation-reads)
 defines the verdicts and byte limits. The RC.7 schema 4
 cutover starts a fresh cluster after stopping every RC.6 voter. RC.7 removes

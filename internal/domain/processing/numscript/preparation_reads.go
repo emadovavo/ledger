@@ -3,11 +3,12 @@ package numscript
 import (
 	"math/big"
 
+	numscriptlib "github.com/formancehq/numscript"
+
 	"github.com/formancehq/ledger/v3/internal/domain"
 )
 
-// WithPreparationReads wraps only the dependency resolver's source. Execution
-// keeps its own store, with the same coverage but without a preparation cursor.
+// WithPreparationReads wraps the resolver or VM's covered value source.
 func WithPreparationReads(source ValueSource, ledger string, journal *domain.PreparationReadJournal) ValueSource {
 	if journal == nil {
 		return source
@@ -16,12 +17,38 @@ func WithPreparationReads(source ValueSource, ledger string, journal *domain.Pre
 	return &preparationValueSource{source: source, ledger: ledger, journal: journal}
 }
 
+// TraceExecutionEffects binds the keys needed to apply the VM's outputs
+// before any scoped reads of their previous values. The VM returns postings
+// in execution order and account metadata in canonical order.
+func TraceExecutionEffects(journal *domain.PreparationReadJournal, ledger string, result numscriptlib.ExecutionResult) domain.Describable {
+	if !journal.HasExecutionReads() {
+		return nil
+	}
+	for _, posting := range result.Postings {
+		for _, account := range []string{posting.Source, posting.Destination} {
+			key := domain.NewVolumeKey(ledger, account, posting.Asset, posting.Color)
+			if err := journal.TraceExecutionEffect(domain.PreparationExecutionVolume, key); err != nil {
+				return err
+			}
+		}
+	}
+	for _, row := range result.AccountsMetadata {
+		key := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: ledger, Account: row.Account}, Key: row.Key}
+		if err := journal.TraceExecutionEffect(domain.PreparationExecutionMetadata, key); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
 type preparationValueSource struct {
 	source               ValueSource
 	ledger               string
 	journal              *domain.PreparationReadJournal
 	discovery            *DiscoveryResult
 	mutableReadAttempted bool
+	readError            error
 }
 
 func (s *preparationValueSource) Balance(account, asset, color string) (*big.Int, error) {
@@ -33,6 +60,8 @@ func (s *preparationValueSource) Balance(account, asset, color string) (*big.Int
 	s.mutableReadAttempted = true
 	balance, err := s.source.Balance(account, asset, color)
 	if err != nil {
+		s.readError = err
+
 		return nil, err
 	}
 	if s.discovery != nil {
@@ -55,6 +84,8 @@ func (s *preparationValueSource) Metadata(account, key string) (string, bool, er
 	s.mutableReadAttempted = true
 	value, present, err := s.source.Metadata(account, key)
 	if err != nil {
+		s.readError = err
+
 		return "", false, err
 	}
 

@@ -71,11 +71,12 @@ func TestProcessCreateTransaction_NumscriptReference_ResolvesContent(t *testing.
 					Vars:    vars,
 				},
 			}, &Context{
-				Scope:            mockStore,
-				Boundaries:       &raftcmdpb.LedgerBoundaries{NextTransactionId: 1},
-				LedgerInfo:       (&commonpb.LedgerInfo{Name: ledger, Id: 1}).AsReader(),
-				NumscriptCache:   processor.numscriptCache,
-				PreparationReads: referencePreparationReads(t, ledger, name, tt.selector, tt.resolvedVersion, content, true),
+				Scope:              mockStore,
+				Boundaries:         &raftcmdpb.LedgerBoundaries{NextTransactionId: 1},
+				LedgerInfo:         (&commonpb.LedgerInfo{Name: ledger, Id: 1}).AsReader(),
+				NumscriptCache:     processor.numscriptCache,
+				PreparationReads:   referencePreparationReads(t, ledger, name, tt.selector, tt.resolvedVersion, content, true),
+				PreparationOutcome: raftcmdpb.PreparationReadJournal_EXECUTION_READY,
 			})
 			require.NoError(t, processErr)
 			require.NotNil(t, payload)

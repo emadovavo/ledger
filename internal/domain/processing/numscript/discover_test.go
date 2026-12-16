@@ -1,12 +1,16 @@
 package numscript
 
 import (
+	"context"
 	"errors"
+	"maps"
 	"math/big"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+
+	numscriptlib "github.com/formancehq/numscript"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
 )
@@ -124,6 +128,30 @@ func discover(t *testing.T, script string, vars map[string]string, source *sourc
 	require.NoError(t, err)
 
 	return recordedDiscovery{result, journal.Reads()}
+}
+
+func TestPrepareNumscriptDependencies_SimulationReadErrorLeavesSelectorPrefix(t *testing.T) {
+	t.Parallel()
+
+	const script = `
+vars { monetary $amount = balance(@wallet, USD/2) }
+send $amount (source = @world destination = @merchant)
+`
+	var budget domain.PreparationReadBudget
+	journal := budget.NewJournal()
+	selector := domain.NumscriptVersionKey{LedgerName: "ledger", Name: "payout"}
+	read, err := journal.Begin(domain.PreparationReadNumscriptVersion, selector)
+	require.NoError(t, err)
+	require.NoError(t, read.Observe("1.0.0", true))
+
+	boom := errors.New("state source unavailable")
+	source := NewMockValueSource(gomock.NewController(t))
+	source.EXPECT().Balance("wallet", "USD/2", "").Return(nil, boom)
+	discovered, prepareErr := PrepareNumscriptDependencies(NewNumscriptCache(16), script, nil, "ledger", source, false, &journal)
+	require.ErrorIs(t, prepareErr, boom)
+	require.Empty(t, discovered.NetBalanceDeltas)
+	require.Empty(t, discovered.WriteVolumes)
+	require.Len(t, journal.Reads(), 1)
 }
 
 // TestDiscover_ResolveErrorCarriesReadProvenance pins EN-1557: when dependency
@@ -639,4 +667,137 @@ func TestDiscover_FailureBeforeAnyReadObservesNothing(t *testing.T) {
 			require.Empty(t, journal.Reads())
 		})
 	}
+}
+
+// The resolver remains a test oracle for the superseded admission path.
+// DiscoverNumscriptDependencies statically resolves the accounts, assets and
+// metadata a Numscript script reads and writes, resolving var origins and
+// posting selectors against the given ValueSource. It replaces the previous
+// emulation-based discovery: oneof branches are fully explored, multi-send is
+// supported, and meta() is honoured (its reads become metadata dependencies).
+//
+// force mirrors the transaction's force flag: with force the resolver sees
+// unlimited balances, so bounded sources still resolve but no real balance is
+// consulted.
+//
+// A failure still returns the dependency sets established before the failure.
+func DiscoverNumscriptDependencies(
+	cache *NumscriptCache,
+	script string,
+	vars map[string]string,
+	ledgerName string,
+	source ValueSource,
+	force bool,
+) (*DiscoveryResult, error) {
+	return DiscoverNumscriptDependenciesWithJournal(cache, script, vars, ledgerName, source, force, nil)
+}
+
+// DiscoverNumscriptDependenciesWithJournal records the old resolver's reads
+// for comparison with the behavior of the VM-based path.
+func DiscoverNumscriptDependenciesWithJournal(
+	cache *NumscriptCache,
+	script string,
+	vars map[string]string,
+	ledgerName string,
+	source ValueSource,
+	force bool,
+	journal *domain.PreparationReadJournal,
+) (*DiscoveryResult, error) {
+	return discoverNumscriptDependencies(cache, script, vars, ledgerName, source, force, journal)
+}
+
+func discoverNumscriptDependencies(
+	cache *NumscriptCache,
+	script string,
+	vars map[string]string,
+	ledgerName string,
+	source ValueSource,
+	force bool,
+	journal *domain.PreparationReadJournal,
+) (*DiscoveryResult, error) {
+	entry := cache.getOrParseEntry(script)
+	if entry.script.err != nil {
+		return &DiscoveryResult{}, entry.script.err
+	}
+
+	parsed := entry.script.program
+
+	variablesMap := make(numscriptlib.VariablesMap, len(vars))
+	maps.Copy(variablesMap, vars)
+
+	result := &DiscoveryResult{
+		ReadVolumes:  make(map[domain.VolumeKey]struct{}),
+		ReadMetadata: make(map[domain.MetadataKey]struct{}),
+	}
+	reads := &preparationValueSource{source: source, ledger: ledgerName, journal: journal, discovery: result}
+	resolved, err := SafeResolveDependencies(parsed, context.Background(), variablesMap, NewStore(reads, force))
+	if err != nil {
+		return result, &DependencyResolutionError{
+			Cause:                err,
+			MutableReadAttempted: reads.mutableReadAttempted,
+		}
+	}
+	result.WriteVolumes = make(map[domain.VolumeKey]struct{}, len(resolved.AccountsWrites))
+	result.WriteMetadata = make(map[domain.MetadataKey]struct{}, len(resolved.MetaWrites))
+
+	// Ledger volumes are keyed by (ledger, account, asset, color): color IS a
+	// volume dimension, so a colored read dependency preloads its own segregated
+	// bucket. Scope is not modelled — but a scope-qualified read is already
+	// rejected by the Store during SafeResolveDependencies above, so no extra
+	// guard is needed here.
+	for dep := range resolved.AccountsReads {
+		result.ReadVolumes[domain.NewVolumeKey(ledgerName, dep.Account, dep.Asset, dep.Color)] = struct{}{}
+	}
+
+	// Scope-qualified WRITE dependencies are rejected. Writes are recorded
+	// without touching the Store, so a scoped destination would otherwise be
+	// silently collapsed onto the unscoped (account, asset) volume — a silent
+	// semantic loss, since Ledger account volumes and metadata have no scope
+	// dimension. Color is modelled, so a colored write preloads its own
+	// segregated bucket.
+	scopedWrite := false
+
+	for dep := range resolved.AccountsWrites {
+		if dep.Scope != "" {
+			scopedWrite = true
+
+			continue
+		}
+		result.WriteVolumes[domain.NewVolumeKey(ledgerName, dep.Account, dep.Asset, dep.Color)] = struct{}{}
+	}
+
+	for dep := range resolved.MetaReads {
+		result.ReadMetadata[domain.MetadataKey{
+			AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: dep.Account},
+			Key:        dep.Key,
+		}] = struct{}{}
+	}
+
+	for dep := range resolved.MetaWrites {
+		if dep.Scope != "" {
+			scopedWrite = true
+
+			continue
+		}
+		result.WriteMetadata[domain.MetadataKey{
+			AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: dep.Account},
+			Key:        dep.Key,
+		}] = struct{}{}
+	}
+
+	// Compile after resolution, so a script resolution rejects (e.g. asset
+	// scaling, a scope-qualified read) keeps its specific error. A compile
+	// failure is returned bare, not as a DependencyResolutionError: it depends
+	// only on the script and vars, never on state, so admission terminates it
+	// as a freezable validation failure (or surfaces a panic loudly).
+	_, compileErr := compileScript(entry, vars)
+	if compileErr != nil {
+		return result, compileErr
+	}
+
+	if scopedWrite {
+		return result, domain.ErrScopedBalanceUnsupported
+	}
+
+	return result, nil
 }

@@ -78,7 +78,7 @@ order. The form depends on where preparation stopped:
 - Re-plan forwarding: a `REPLAN` preparation journal tells the FSM
   that admission's Numscript planning failed. The order carries the keys
   planning read and the journal of their observed values. Past its own state-dependent
-  branch the FSM re-runs the same planning in place of execution. The same
+  branch the FSM repeats compilation and runs the VM if compilation succeeds, without staging any effects. The same
   failure over the same values is the verdict, audited and frozen. Anything
   else is the retryable `STALE_INPUTS_RESOLUTION`, so a fresh request does not
   loop.

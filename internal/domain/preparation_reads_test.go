@@ -65,3 +65,23 @@ func TestPreparationReadJournalChecksCallOrderAndPresence(t *testing.T) {
 	_, err = check.Begin(PreparationReadNumscriptVersion, second)
 	require.ErrorContains(t, err, "read 2: unexpected additional read")
 }
+
+func TestPreparationExecutionJournalDoesNotTreatEffectAsChangedInput(t *testing.T) {
+	t.Parallel()
+
+	key := NewVolumeKey("ledger", "destination", "USD/2", "")
+	recorder := &PreparationReadJournal{}
+	read, err := recorder.Begin(PreparationExecutionVolume, key)
+	require.NoError(t, err)
+	require.NoError(t, read.Observe("unexpected observation", true))
+
+	check := VerifyPreparationReads(recorder.Reads())
+	check.VerifyExecution(func(PreparationReadKind, PreparationReadKey) bool {
+		t.Fatal("effect observation cannot authorize a divergent access")
+
+		return false
+	})
+	read, err = check.Begin(PreparationExecutionVolume, key)
+	require.NoError(t, err)
+	require.ErrorContains(t, read.Observe("", false), "invalid effect observation")
+}

@@ -592,6 +592,11 @@ func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Co
 				return nil, &domain.ErrInvalidExecutionPlan{Reason_: "preparation journal has an incompatible order"}
 			}
 			ctx.PreparationReads = domain.VerifyPreparationReads(journal.GetReads())
+		case raftcmdpb.PreparationReadJournal_EXECUTION_READY:
+			if !scripted {
+				return nil, &domain.ErrInvalidExecutionPlan{Reason_: "only scripted orders can carry a VM execution journal"}
+			}
+			ctx.PreparationReads = domain.VerifyPreparationReads(journal.GetReads())
 		case raftcmdpb.PreparationReadJournal_REPLAN:
 			if !scripted {
 				return nil, &domain.ErrInvalidExecutionPlan{Reason_: "only scripted orders can request re-planning"}

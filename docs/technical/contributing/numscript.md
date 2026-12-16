@@ -485,37 +485,23 @@ change between releases; match on `NUMSCRIPT_COMPILE_ERROR`, not on the text.
 
 ## Volume Preloading (Dependency Resolution)
 
-When a Numscript transaction is submitted, the accounts and metadata it touches must be preloaded into the FSM cache at admission time. However, which accounts a script touches can depend on the script's inputs (a `meta()`-resolved account, a `balance()`-derived amount), creating a chicken-and-egg problem: we need to preload before apply, but the touched set can depend on current state.
+Admission compiles the script and runs a single VM simulation. The wrapped
+value source records the ordered balance and metadata reads. The VM's
+postings and account metadata identify the keys needed for its effects.
+Admission preloads the union of those keys and folds the predicted effects
+into the batch overlay. The FSM executes the authoritative script with
+current covered values. See [ordered preparation reads](../architecture/subsystems/fsm/preload.md#ordered-preparation-reads).
 
-Since EN-1406 this is solved by the upstream library's static dependency-resolution API rather than by emulating a full execution.
+The simulated path determines coverage. If a changed input makes apply
+take another path and need a new uncovered key, the request must be
+re-admitted. A journaled key must always be covered.
 
-### How It Works
+#### Scope-qualified accesses
 
-Admission calls `ParseResult.ResolveDependencies(ctx, vars, store)`, which walks the script statically, evaluating var origins and posting selectors against a `Store` backed by admission-time reads (a Pebble snapshot — **not** FSM hot-path reads). It returns a richer dependency model than the old emulation:
-
-- **account reads** — balances the resolution consulted (bounded sources, capped/allotment amounts, `balance()`/`overdraft()` in vars or selectors);
-- **account writes** — accounts the script credits or debits (sources — including unbounded ones — and destinations);
-- **account metadata reads** — `meta()` lookups;
-- **account metadata writes** — `set_account_meta` targets;
-- **transaction metadata writes** — `set_tx_meta` keys.
-
-The wrapper lives in `internal/domain/processing/numscript/discover.go` (`DiscoverNumscriptDependencies`), the `Store` adapter and value-recording layer in `internal/domain/processing/numscript/store.go`:
-
-1. **Parse** the script through the NumscriptCache — the same parsed entry the admission-side compile hangs off (`lruEntry.compileParsed`), so parse and compile both run once per cached script.
-2. **Resolve** dependencies against the admission-time value source and bind the observations to the order.
-3. **Map** the resolved account/metadata dependencies to Ledger volume/metadata preload keys `(ledger, account, asset)` / `(ledger, account, key)` — Ledger does not partition volumes or metadata by color/scope.
-4. **Preload** the union of read and write keys so every FSM read/mutate resolves from cache.
-
-`meta()`, `oneof` (all branches), and multiple `send` blocks are all handled by the resolver — none is rejected. `ErrMetaNotSupported` and `ErrNonDeterministicScript` no longer exist.
-
-#### Color/scope-qualified balances are rejected (reads **and** writes)
-
-Ledger volumes and account metadata have **no** color/scope dimension: every color/scope view of `(account, asset)` resolves to the *same* underlying volume, and every scope-qualified metadata read collapses to the same `(account, key)` entry. Serving such a qualified view would hand the script a full-balance view *per color* (letting it spend the same funds once per color) on the read side, or silently collapse a colored credit/debit onto the unqualified volume (a silent semantic loss) on the write side. Until Ledger gains a first-class color/scope dimension (EN-1334), **every** color/scope-qualified balance or metadata access is rejected with `domain.ErrColoredBalanceUnsupported` (a validation sentinel — admission fails the transaction as a business error before proposing, and the authoritative FSM path rejects it identically):
-
-- **reads** — the `Store` (`internal/domain/processing/numscript/store.go`) rejects any `balance()`/`overdraft()`/`meta()` read carrying a non-empty `Color` or `Scope`;
-- **writes** — `DiscoverNumscriptDependencies` (`discover.go`) rejects any color/scope-qualified `AccountsWrites`/`MetaWrites` dependency, and the FSM posting loop (`processor_transaction_numscript.go`) rejects any colored/scoped posting at apply time.
-
-This is **uniform**: source or destination, bounded or unbounded. In particular an **unbounded colored source** such as `send [COIN 100] (source = @world \ "RED" ...)` is *not* a harmless no-op — it moves RED-colored `COIN`, so the destination is credited a RED volume that would collapse onto the single uncolored `COIN` volume. It is a color/scope-qualified **write** and is rejected like any other, even though `@world` reads no balance. There is no "allowed" colored shape today; the guard is closed until the color/scope dimension lands.
+Ledger partitions volumes by color. It rejects a scope-qualified balance
+or metadata read when the VM attempts the read, and a scope-qualified
+output when that output would be applied. An unused branch can contain
+a scope-qualified source without rejecting the script.
 
 #### Intra-batch effect accumulation
 
@@ -534,13 +520,17 @@ Without this, a batch where order N spends funds order N−1 credits (or reads m
 
 When resolution's outcome depends on a current value (a `meta()`-resolved account, a `balance()`-derived amount), the preloaded key set is correct only for the *admission-time* state. If that value changes before the FSM applies the transaction, the preload set may be wrong.
 
-Admission records each logical read made during resolution in the
+Admission records the simulated VM's accesses in the
 [ordered preparation journal](../architecture/subsystems/fsm/preload.md#ordered-preparation-reads).
-At apply, `ResolveDependencies` uses the coverage-gated cache. Changed values
-return retryable `STALE_INPUTS_RESOLUTION` before dependent reads. A declared
-read still requires coverage. Journal size grows with each observed read,
-including repeats. A static script can carry an empty journal. Audit and
-idempotency hashes use the business intent and exclude the technical journal.
+At apply, the VM uses current values from the covered scope. A changed
+balance can change the posting amount in the same attempt. If a changed
+input leads to a new access outside coverage, apply returns
+`STALE_INPUTS_RESOLUTION` before lookup. A journaled key still requires
+coverage. Library selectors and deferred planning verify observations
+strictly. A storage read failure during simulation leaves a preparation
+gap. A static inline script can
+carry an empty journal. Audit and idempotency hashes use the business
+intent and exclude the technical journal.
 
 ### Preload-unavailable forwarding (idempotent-replay safety)
 
@@ -559,8 +549,8 @@ A `CreateTransaction` or `ExecuteNumscript` that carries a `reference` and white
 
 A keyed order that resolves a library reference is treated the same way, whether or not the FSM can skip it. The script's content is stored state: the version can be missing on one attempt, which freezes `NUMSCRIPT_NOT_FOUND` under the key, and saved before the next. Refusing the planning failure of the saved script at admission would return it in place of the frozen outcome. Only an inline script's failure is a function of the request alone.
 
-- **Admission** — on a planning failure it declares the keys `DiscoverNumscriptDependenciesWithJournal` read before failing and carries the completed reads in a `REPLAN` journal. This applies to any failure when the skip is predicted. Under an idempotency key it applies to the failures admission would otherwise refuse, for an order the FSM can skip and for a library reference, exact or `latest`. A host-context error or a recovered Numscript panic is always refused at admission. State-dependent failures of an order not predicted to skip keep the `PRELOAD_UNAVAILABLE` path above.
-- **FSM** — `processCreateTransaction` runs its prologue first, so an existing reference skips the order. Otherwise `replanFailedScript` repeats planning through the covered scope without running the VM. After consuming the journal, a reproduced definitive failure is audited and frozen. An uncommitted failure, such as an unclassified compile error, leaves the key free. Changed observations, a different read sequence, a read outside coverage, or successful re-planning return retryable `ErrStaleInputsResolution`.
+- **Admission** — on a planning failure it declares the keys `PrepareNumscriptDependencies` read before failing and carries the completed reads in a `REPLAN` journal. This applies to any failure when the skip is predicted. Under an idempotency key it applies to the failures admission would otherwise refuse, for an order the FSM can skip and for a library reference, exact or `latest`. A host-context error or a recovered Numscript panic is always refused at admission. State-dependent failures of an order not predicted to skip keep the `PRELOAD_UNAVAILABLE` path above.
+- **FSM** — `processCreateTransaction` runs its prologue first, so an existing reference skips the order. Otherwise `replanFailedScript` repeats compilation and, if it succeeds, runs the VM through the covered scope without staging effects. After consuming the journal, a reproduced definitive failure is audited and frozen. An uncommitted failure, such as an unclassified compile error, leaves the key free. Changed observations, a different read sequence, a read outside coverage, or successful re-planning return retryable `ErrStaleInputsResolution`.
 
 See the replay contracts for [a skipped scripted transaction](../architecture/subsystems/admission/idempotency.md#replay-after-a-skipped-scripted-transaction) and [a removed or late-saved reference](../architecture/subsystems/admission/idempotency.md#replay-after-a-referenced-script-is-removed).
 
@@ -568,8 +558,8 @@ These rules apply the [admission terminal-verdict criterion](../architecture/sub
 
 ### Notes
 
-- **Shared parsing cache**: dependency resolution, the admission-side compile and the FSM-time stale re-resolution all use the NumscriptCache's parsed entry, so a script is parsed once per cache instance (admission and the FSM apply path each own one). Execution never walks the parsed AST: the FSM compiles the committed script text locally and runs it with bound variables, caching one verified warm VM instance per local compilation on the cache's compiled side.
-- **`force` mode**: with the transaction's `force` flag, the resolver's `Store` returns unlimited balances, so bounded sources still resolve but no real balance is consulted.
+- **Shared parsing cache**: admission simulation and FSM execution use the NumscriptCache's parsed entry, so a script is parsed once per cache instance (admission and the FSM apply path each own one). Execution never walks the parsed AST: the FSM compiles the committed script text locally and runs it with bound variables, caching one verified warm VM instance per local compilation on the cache's compiled side.
+- **`force` mode**: with the transaction's `force` flag, the `VMStore` returns unlimited balances, so bounded sources still resolve but no real balance is consulted.
 - **Resolution errors**: if resolution fails at admission (e.g. a `meta()` chain that cannot resolve), admission rejects the transaction as a business validation error before proposing — proposing without complete preloads would produce a doomed Raft apply. Three cases forward the order instead: an order the FSM can skip on its reference, a keyed library reference (see [planning failures the FSM decides](#planning-failures-the-fsm-decides)) and a keyed state-dependent failure ([preload-unavailable forwarding](#preload-unavailable-forwarding-idempotent-replay-safety)). The [terminal-verdict criterion](../architecture/subsystems/admission/admission-terminal-verdicts.md) states when a refusal may stay at admission.
 
 ## Performance Considerations

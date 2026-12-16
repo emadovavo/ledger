@@ -1,7 +1,6 @@
 package processing
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -10,11 +9,10 @@ import (
 
 	"github.com/holiman/uint256"
 
-	numscriptlib "github.com/formancehq/numscript"
-
 	"github.com/formancehq/ledger/v3/internal/domain"
 	"github.com/formancehq/ledger/v3/internal/domain/processing/numscript"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
+	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
 type numscriptPostingProducer struct {
@@ -22,6 +20,7 @@ type numscriptPostingProducer struct {
 	ledgerName       string
 	assetCache       map[string]cachedAssetPrecision
 	preparationReads *domain.PreparationReadJournal
+	verifyExecution  bool
 }
 
 func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, force bool, script *commonpb.Script) (*produceResult, domain.Describable) {
@@ -29,78 +28,41 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 		return nil, domain.ErrScriptRequired
 	}
 
-	// Re-resolve against the coverage-gated Scope (preloaded cache values only).
-	// A changed observation lets admission rebuild dependency coverage.
-	if p.preparationReads != nil {
-		// Parse the script (uses cache to avoid re-parsing): dependency
-		// re-resolution walks the AST; execution below runs the VM.
-		parsed, err := p.cache.GetOrParse(script.GetPlain())
-		if err != nil {
-			return nil, err
-		}
-
-		vars := make(numscriptlib.VariablesMap)
-		maps.Copy(vars, script.GetVars())
-
-		valueSource := &scopeValueSource{store: s, ledgerName: ledgerName}
-
-		// SafeResolveDependencies recovers panics from the numscript library so a
-		// crafted input can never escape onto the deterministic Raft apply loop
-		// (which has no recover of its own) — an escaped panic would crash and
-		// could diverge nodes. Not every resolve error is a stale input, so the
-		// three failure classes are triaged below.
-		resolver := numscript.NewStore(numscript.WithPreparationReads(valueSource, ledgerName, p.preparationReads), force)
-		if _, resolveErr := numscript.SafeResolveDependencies(parsed, context.Background(), vars, resolver); resolveErr != nil {
-			if errors.Is(resolveErr, domain.ErrStaleInputsResolution) {
-				return nil, domain.ErrStaleInputsResolution
-			}
-			// (1) A recovered panic is a "should not happen" (invariant #7) and
-			// must surface loudly, NOT be softened to stale.
-			if numscript.IsPanic(resolveErr) {
-				return nil, resolveErr
-			}
-
-			// (2) A coverage-contract violation is an admission BUG: the
-			// resolution derived a key admission never declared, so the gated
-			// Scope refused the read (*state.ErrCoverageMiss) or the plan was
-			// structurally inconsistent (*domain.ErrInvalidExecutionPlan). Both
-			// arrive here as a domain.Describable whose typed error survives the
-			// numscript library's error path (the library's QueryBalanceError /
-			// QueryMetadataError implement Unwrap, and convertNumscriptError
-			// returns the Describable as-is). Softening this to retryable stale
-			// would hide the bug and spin the client in an infinite re-admit loop
-			// against the same missing declaration — surface it loudly (invariant
-			// #7). Matched by domain Reason via domain.CoverageContractViolation
-			// so this file need not import internal/infra/state (which imports
-			// processing — import cycle).
-			//
-			// Each read checks the observed value before the resolver follows it,
-			// so a changed value has already returned retryable stale. A
-			// coverage miss here is an under-declaration.
-			// Return the extracted violation rather than resolveErr: today
-			// convertNumscriptError has already flattened the chain to the bare
-			// Describable, so the two are the same value — but that flattening
-			// lives two packages away and nothing pins it here. Returning what
-			// the discriminator found keeps the reason intact regardless.
-			if violation := domain.CoverageContractViolation(resolveErr); violation != nil {
-				return nil, violation
-			}
-
-			return nil, &domain.ErrInvalidExecutionPlan{Reason_: "Numscript resolution failed after matching admitted preparation reads"}
-		}
-
-		if err := p.preparationReads.Complete(); err != nil {
-			return nil, err
-		}
-	}
-
 	// Execute the script on the VM, the only execution engine. When Force is
 	// true, the store returns unlimited balances to bypass balance checks.
-	vmStore := numscript.NewVMStore(&scopeValueSource{store: s, ledgerName: ledgerName}, force)
+	var vmSource numscript.ValueSource = &scopeValueSource{store: s, ledgerName: ledgerName}
+	if p.verifyExecution {
+		p.preparationReads.VerifyExecution(func(kind domain.PreparationReadKind, key domain.PreparationReadKey) bool {
+			switch key := key.(type) {
+			case domain.VolumeKey:
+				return s.IsCovered(dal.SubAttrVolume, key) &&
+					(kind != domain.PreparationExecutionVolume || s.IsCovered(dal.SubAttrAccountIncarnation, key.AccountKey))
+			case domain.MetadataKey:
+				return s.IsCovered(dal.SubAttrMetadata, key) &&
+					(kind != domain.PreparationExecutionMetadata || s.IsCovered(dal.SubAttrAccountIncarnation, key.AccountKey))
+			default:
+				return false
+			}
+		})
+		vmSource = numscript.WithPreparationReads(vmSource, ledgerName, p.preparationReads)
+	}
+	vmStore := numscript.NewVMStore(vmSource, force)
 
 	result, execErr := numscript.SafeExecFromText(p.cache, script.GetPlain(), script.GetVars(), vmStore)
 	if execErr != nil {
+		if p.verifyExecution {
+			if _, business := errors.AsType[domain.SerializableError](execErr); business {
+				if err := p.preparationReads.Complete(); err != nil {
+					return nil, err
+				}
+			}
+		}
+
 		return nil, execErr
+	}
+	var executionJournal *domain.PreparationReadJournal
+	if p.verifyExecution {
+		executionJournal = p.preparationReads
 	}
 
 	// Convert numscript postings to commonpb postings and update buffer
@@ -161,6 +123,10 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 		// Update source output (money going out)
 		sourceKey := domain.NewVolumeKey(ledgerName, posting.Source, posting.Asset, posting.Color)
 
+		if err := executionJournal.TraceExecutionEffect(domain.PreparationExecutionVolume, sourceKey); err != nil {
+			return nil, err
+		}
+
 		sourceReader, err := readVolumeOrZero(s, sourceKey)
 		if err != nil {
 			return nil, domain.StoreFailure(
@@ -196,6 +162,10 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 
 		// Update destination input (money coming in)
 		destKey := domain.NewVolumeKey(ledgerName, posting.Destination, posting.Asset, posting.Color)
+
+		if err := executionJournal.TraceExecutionEffect(domain.PreparationExecutionVolume, destKey); err != nil {
+			return nil, err
+		}
 
 		destReader, err := readVolumeOrZero(s, destKey)
 		if err != nil {
@@ -300,11 +270,9 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 	}, nil
 }
 
-// replanFailedScript stands in for execution on an order admission forwarded
-// after its own planning failed. It re-runs that planning over the keys the
-// order declared. The same failure over the same input values is the order's
-// outcome. Any other result means an input changed since admission, so the
-// order is rejected as stale and the client re-admits it.
+// replanFailedScript repeats a failed compilation or VM execution without
+// staging its effects. The same failure over the same journaled inputs takes
+// effect. A successful run or an observation mismatch requires re-admission.
 func replanFailedScript(
 	s Scope,
 	cache *numscript.NumscriptCache,
@@ -323,12 +291,11 @@ func replanFailedScript(
 		return &domain.ErrInvalidExecutionPlan{Reason_: "re-planning requires a preparation journal"}
 	}
 
-	source := &scopeValueSource{store: s, ledgerName: ledgerName}
-	err := numscript.ReplanNumscriptDependencies(cache, script.GetPlain(), script.GetVars(), ledgerName, source, force, journal)
+	source := numscript.WithPreparationReads(&scopeValueSource{store: s, ledgerName: ledgerName}, ledgerName, journal)
+	_, err := numscript.SafeExecFromText(cache, script.GetPlain(), script.GetVars(), numscript.NewVMStore(source, force))
 	if err == nil || errors.Is(err, domain.ErrStaleInputsResolution) {
 		return domain.ErrStaleInputsResolution
 	}
-
 	if violation := domain.CoverageContractViolation(err); violation != nil {
 		return violation
 	}
@@ -338,18 +305,12 @@ func replanFailedScript(
 		}
 	}
 
-	failure, ok := errors.AsType[domain.Describable](err)
-	if !ok {
-		return &domain.ErrNumscriptRuntime{Detail: err.Error()}
-	}
-
-	return failure
+	return err
 }
 
 // scopeValueSource reads balances and metadata through the FSM apply Scope.
 // Every read passes through the coverage gate (invariant #9) and touches only
-// preloaded cache values, never Pebble (invariant #3). It backs both the
-// force-free execution store and the FSM-time stale-inputs re-resolution.
+// preloaded cache values, never Pebble (invariant #3).
 type scopeValueSource struct {
 	store      Scope
 	ledgerName string

@@ -10,6 +10,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/infra/capabilities"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
+	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
 func processCreateTransaction(ledger string, order *raftcmdpb.CreateTransactionOrder, ctx *Context) (*commonpb.LedgerLogPayload, domain.Describable) {
@@ -166,6 +167,9 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 	}
 
 	isNumscript := script != nil && script.GetPlain() != ""
+	if isNumscript && !ctx.auditReplay && ctx.PreparationOutcome == raftcmdpb.PreparationReadJournal_READY {
+		return nil, &domain.ErrInvalidExecutionPlan{Reason_: "executable Numscript requires a VM preparation journal"}
+	}
 
 	// The persisted boundary stores the next allocatable ID. MaxUint64 itself
 	// is therefore not allocatable: advancing it would wrap the boundary to zero
@@ -199,6 +203,7 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 			ledgerName:       ledger,
 			assetCache:       ctx.AssetCache,
 			preparationReads: ctx.PreparationReads,
+			verifyExecution:  ctx.PreparationOutcome == raftcmdpb.PreparationReadJournal_EXECUTION_READY,
 		}
 		result, err = producer.produceExecution(s, ledger, force, script)
 	} else {
@@ -328,18 +333,8 @@ func processProducedTransaction(ledger string, order ledgerExecutionOrder, ctx *
 		return nil, err
 	}
 
-	// Stored values are immutable; the FSM does not coerce on write and no
-	// longer captures previous values into the log. The indexer resolves
-	// the old encoded value via the reverse map on overwrite.
-	for account, mm := range accountMetadata {
-		for key, value := range mm.GetValues() {
-			metaKey := domain.MetadataKey{
-				AccountKey: domain.AccountKey{LedgerName: ledger, Account: account},
-				Key:        key,
-			}
-
-			s.AccountMetadata().Put(metaKey, value)
-		}
+	if err := writeExecutionAccountMetadata(ledger, accountMetadata, result.AccountsMetadata, ctx); err != nil {
+		return nil, err
 	}
 
 	// Store transaction reference if provided
@@ -412,14 +407,60 @@ func processMetadataOnly(ledger string, order ledgerExecutionOrder, result *prod
 	if err := validateTransactionAccountMetadataAddresses(ledger, accountMetadata, ctx); err != nil {
 		return nil, err
 	}
-	for account, mm := range accountMetadata {
-		for key, value := range mm.GetValues() {
-			ctx.Scope.AccountMetadata().Put(domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: ledger, Account: account}, Key: key}, value)
-		}
+	if err := writeExecutionAccountMetadata(ledger, accountMetadata, result.AccountsMetadata, ctx); err != nil {
+		return nil, err
 	}
 	ctx.metadataBudget.bytes = total
 
 	return &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_AccountMetadataUpdated{AccountMetadataUpdated: &commonpb.AccountMetadataUpdated{AccountMetadata: accountMetadata}}}, nil
+}
+
+// Stored values are immutable. The indexer resolves the previous value from
+// its reverse map. Check each script effect at its write in canonical order.
+func writeExecutionAccountMetadata(
+	ledger string,
+	metadata map[string]*commonpb.MetadataMap,
+	script map[string]map[string]*commonpb.MetadataValue,
+	ctx *Context,
+) domain.Describable {
+	execution := ctx.PreparationOutcome == raftcmdpb.PreparationReadJournal_EXECUTION_READY
+	if !execution || !ctx.PreparationReads.HasExecutionReads() {
+		if execution {
+			if err := ctx.PreparationReads.Complete(); err != nil {
+				return err
+			}
+		}
+		for account, mm := range metadata {
+			for key, value := range mm.GetValues() {
+				ctx.Scope.AccountMetadata().Put(domain.MetadataKey{
+					AccountKey: domain.AccountKey{LedgerName: ledger, Account: account},
+					Key:        key,
+				}, value)
+			}
+		}
+
+		return nil
+	}
+
+	for _, account := range slices.Sorted(maps.Keys(metadata)) {
+		values := metadata[account].GetValues()
+		for _, key := range slices.Sorted(maps.Keys(values)) {
+			metaKey := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: ledger, Account: account}, Key: key}
+			if _, scripted := script[account][key]; scripted {
+				if err := ctx.PreparationReads.TraceExecutionEffect(domain.PreparationExecutionMetadata, metaKey); err != nil {
+					return err
+				}
+			}
+			// Put stages a write. Surface missing coverage here before a
+			// later effect can change the verdict.
+			if err := ctx.Scope.CheckCoverage(dal.SubAttrMetadata, metaKey); err != nil {
+				return domain.StoreFailure("checking execution metadata coverage", err)
+			}
+			ctx.Scope.AccountMetadata().Put(metaKey, values[key])
+		}
+	}
+
+	return ctx.PreparationReads.Complete()
 }
 
 func validateTransactionAccountMetadataAddresses(ledger string, metadata map[string]*commonpb.MetadataMap, ctx *Context) domain.Describable {
@@ -450,7 +491,9 @@ func mergeAccountMetadata(script map[string]map[string]*commonpb.MetadataValue, 
 	}
 	for account, values := range caller {
 		if existing := merged[account]; existing != nil {
-			maps.Copy(existing.GetValues(), values.GetValues())
+			combined := maps.Clone(existing.GetValues())
+			maps.Copy(combined, values.GetValues())
+			merged[account] = &commonpb.MetadataMap{Values: combined}
 		} else {
 			merged[account] = values
 		}

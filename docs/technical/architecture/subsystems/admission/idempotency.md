@@ -234,9 +234,9 @@ for it.
 At apply, the idempotency lookup runs first. A matching live key replays its
 outcome without an audit entry. Otherwise `processCreateTransaction` runs its
 usual checks: ledger deletion, then the reference. An existing reference skips
-the order. Past the reference check, the marked order is not executed.
-`replanFailedScript` re-runs admission's planning (`ReplanNumscriptDependencies`)
-over the order's coverage:
+the order. Past the reference check, `replanFailedScript` repeats compilation and, if
+compilation succeeds, runs the VM against the order's coverage without staging
+effects:
 
 | Apply-time planning | Outcome |
 |---|---|

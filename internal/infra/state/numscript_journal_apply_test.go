@@ -19,7 +19,7 @@ func TestFSMApplyAcceptsJournaledNumscriptOrder(t *testing.T) {
 	const script = `vars { monetary $amount = balance(@bank, USD/2) }
 send $amount (source = @world destination = @bank:journal-proof)`
 	var journal domain.PreparationReadJournal
-	_, err := numscript.DiscoverNumscriptDependenciesWithJournal(numscript.NewNumscriptCache(16), script, nil, ledger, journalGateSource{}, false, &journal)
+	_, err := numscript.PrepareNumscriptDependencies(numscript.NewNumscriptCache(16), script, nil, ledger, journalGateSource{}, false, &journal)
 	require.NoError(t, err)
 
 	machine, store, _ := newTestMachine(t)
@@ -31,8 +31,8 @@ send $amount (source = @world destination = @bank:journal-proof)`
 
 	order := createTransactionOrder(ledger, false)
 	order.GetLedgerScoped().GetApply().GetCreateTransaction().Script = &commonpb.Script{Plain: script}
-	order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: journal.Reads()}}
-	require.Len(t, order.GetTechnical().GetPreparationReadJournal().GetReads(), 1)
+	order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: journal.Reads(), Outcome: raftcmdpb.PreparationReadJournal_EXECUTION_READY}}
+	require.Len(t, order.GetTechnical().GetPreparationReadJournal().GetReads(), 3)
 	proposal := makeProposal(2, order)
 	for _, account := range []string{"world", "bank", "bank:journal-proof"} {
 		key := domain.NewVolumeKey(ledger, account, "USD/2", "")

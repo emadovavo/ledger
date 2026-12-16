@@ -2,7 +2,6 @@ package admission
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"testing"
 
@@ -86,14 +85,11 @@ func TestPreparationReadLimitPreservesTransactionPrologue(t *testing.T) {
 
 	h := newMetadataReplayHarness(t)
 	ctx := attributedTestContext(t.Context())
-	// Each variable is a separate logical read of the same covered key.
-	var source strings.Builder
-	source.WriteString("vars {\n")
-	for i := range (16 << 10) + 1 {
-		fmt.Fprintf(&source, "  monetary $read%d = balance(@alice, USD/2)\n", i)
-	}
-	source.WriteString("}\nsend $read0 (source = @world destination = @merchant)")
-	payload := &servicepb.CreateTransactionPayload{Script: &commonpb.Script{Plain: source.String()}}
+	// One observed metadata value activates effect journaling. Each send
+	// contributes two accesses to the same pair of volumes.
+	source := `vars { monetary $observed = balance(@alice, USD/2) }` + "\n" +
+		strings.Repeat("send [USD/2 1] (source = @world destination = @merchant)\n", 1<<13)
+	payload := &servicepb.CreateTransactionPayload{Script: &commonpb.Script{Plain: source}}
 
 	fresh := numscriptReplayBatch("fresh", skipReplayCreate("unclaimed", false, payload.CloneVT()))
 	audit := h.machine.State.NextAuditSequenceID

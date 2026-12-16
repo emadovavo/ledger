@@ -2115,7 +2115,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 		var scriptVars map[string]string
 		isReference := false
 		journal := readBudget.NewJournal()
-		outcome := raftcmdpb.PreparationReadJournal_READY
+		outcome := raftcmdpb.PreparationReadJournal_EXECUTION_READY
 
 		// Resolve ScriptReference for planning only (parse, dependency discovery,
 		// preload). The accepted order is NOT mutated — its selector ("latest" or
@@ -2208,7 +2208,7 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 
 		valueSource := &admissionValueSource{admission: a, ledgerName: ledgerName, effects: effects}
 
-		discovered, err := numscript.DiscoverNumscriptDependenciesWithJournal(
+		discovered, err := numscript.PrepareNumscriptDependencies(
 			a.numscriptCache,
 			scriptText,
 			scriptVars,
@@ -2224,6 +2224,16 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 				}
 
 				continue
+			}
+
+			if _, readFailed := errors.AsType[*numscript.SimulationReadError](err); readFailed && !planningFailureIsTerminal(err) {
+				if skip || hasIdempotencyKey {
+					a.markPreloadUnavailable(order)
+
+					continue
+				}
+
+				return &domain.BusinessError{Err: &domain.ErrDependencyDiscoveryFailed{Cause: err}}
 			}
 
 			// Discovery couldn't resolve the script against current state (e.g. an
@@ -2272,9 +2282,8 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 
 		// For references: preload the content for the version admission observed
 		// (the discovered greatest for "latest", or the exact semver). The FSM
-		// resolves the reference from the dual-gen cache. If a "latest" ref's
-		// greatest advanced since planning, the FSM's read of the newer version's
-		// content is not covered and surfaces as a retryable stale proposal.
+		// verifies the selector against the dual-gen cache. If "latest"
+		// advanced since planning, apply retries before reading its content.
 		if isReference {
 			declareNumscriptReferenceCoverage(p, orderNeeds, ledgerName, refName, resolvedVersion, refIsLatest)
 		}
@@ -2331,9 +2340,8 @@ func declareScriptCoverage(p, orderNeeds *plan.Coverage, discovered *numscript.D
 		addVolumeNeed(orderNeeds, key.LedgerName, key.Account, key.Asset, key.Color)
 	}
 
-	// Metadata reads must be preloaded so the FSM's stale-inputs
-	// re-resolution (which reads meta() through the coverage gate) and
-	// the metadata read on the apply path resolve from cache. Metadata
+	// Metadata reads must be preloaded so Numscript's meta() reads
+	// through the coverage gate resolve from cache. Metadata
 	// writes must be preloaded too: the apply path captures the
 	// previous value before writing (indexbuilder relies on it, #186)
 	// via a coverage-gated read.

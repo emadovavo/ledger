@@ -15,7 +15,7 @@ func TestPreparationReadJournalApply(t *testing.T) {
 	t.Parallel()
 
 	const ledger = "metadata-replay"
-	const script = `vars {
+	const balanceScript = `vars {
   account $src = meta(@config, "payout_account")
   monetary $first = balance($src, USD/2)
   monetary $second = balance($src, USD/2)
@@ -23,9 +23,16 @@ func TestPreparationReadJournalApply(t *testing.T) {
 send $first (source = @world destination = @merchant)
 send $second (source = @world destination = @merchant)`
 
-	for _, changedInput := range []string{"library pointer", "script metadata"} {
+	const destinationScript = `vars { account $dest = meta(@config, "payout_account") }
+send [USD/2 50] (source = @world destination = $dest)`
+
+	for _, changedInput := range []string{"library pointer", "script metadata", "posting destination"} {
 		t.Run(changedInput, func(t *testing.T) {
 			t.Parallel()
+			script := balanceScript
+			if changedInput == "posting destination" {
+				script = destinationScript
+			}
 			h := newMetadataReplayHarness(t)
 			ctx := attributedTestContext(t.Context())
 			apply := func(action *servicepb.LedgerAction) *servicepb.Request {
@@ -100,8 +107,11 @@ send $second (source = @world destination = @merchant)`
 			require.Empty(t, proposal.GetRequiredCapabilities())
 			technical := proposal.GetBatch().GetOrders()[0].GetTechnical()
 			reads := technical.GetPreparationReadJournal().GetReads()
-			require.Len(t, reads, 5, "pointer, content, metadata, balance, repeated balance")
-			require.Equal(t, reads[3], reads[4])
+			expectedReads := 8 // selector, VM reads, and both postings' volume keys
+			if changedInput == "posting destination" {
+				expectedReads = 5 // selector, metadata read, and one posting's volume keys
+			}
+			require.Len(t, reads, expectedReads)
 
 			result, err := h.admission.Admit(ctx, req)
 			require.NoError(t, err)
@@ -109,13 +119,16 @@ send $second (source = @world destination = @merchant)`
 			require.Equal(t, sequence+1, h.machine.State.NextAuditSequenceID)
 			require.Len(t, result.Logs, 1)
 			postings := result.Logs[0].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().GetPostings()
-			require.Len(t, postings, 2)
-			wantAmount := uint64(100)
-			if changedInput == "script metadata" {
+			wantCount, wantAmount, wantDestination := 2, uint64(100), "merchant"
+			switch changedInput {
+			case "script metadata":
 				wantAmount = 200
+			case "posting destination":
+				wantCount, wantAmount, wantDestination = 1, 50, "reserve"
 			}
+			require.Len(t, postings, wantCount)
 			for _, posting := range postings {
-				require.Equal(t, "merchant", posting.GetDestination())
+				require.Equal(t, wantDestination, posting.GetDestination())
 				require.Equal(t, wantAmount, posting.GetAmount().ToBigInt().Uint64())
 			}
 			successful := h.proposals[before+1]
@@ -180,6 +193,103 @@ send $second (source = @world destination = @merchant)`
 	}
 }
 
+func TestPreparationReadJournalExecutesWithCurrentBalance(t *testing.T) {
+	t.Parallel()
+
+	const balanceAmount = `vars { monetary $amount = balance(@alice, USD/2) }
+send $amount (source = @world destination = @merchant)`
+	const fixedAmount = `send [USD/2 150] (source = @alice destination = @merchant)`
+
+	for _, tc := range []struct {
+		name    string
+		script  string
+		firstOK bool
+		want    uint64
+	}{
+		{name: "amount changes", script: balanceAmount, firstOK: true, want: 200},
+		{name: "previously insufficient", script: fixedAmount, want: 150},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newMetadataReplayHarness(t)
+			ctx := attributedTestContext(t.Context())
+			deposit := metadataReplayRequest("", "deposit")
+			_, err := h.admission.Admit(ctx, deposit)
+			require.NoError(t, err)
+
+			order := &servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{
+				Ledger: "metadata-replay",
+				Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_CreateTransaction{
+					CreateTransaction: &servicepb.CreateTransactionPayload{Script: &commonpb.Script{Plain: tc.script}},
+				}},
+			}}}
+			_, err = h.admission.Admit(ctx, servicepb.UnsignedApplyRequest("", order))
+			if tc.firstOK {
+				require.NoError(t, err)
+			} else {
+				require.ErrorAs(t, err, new(*domain.ErrInsufficientFunds))
+			}
+			require.Len(t, h.proposals, 2)
+			planned := h.proposals[1].CloneVT()
+			planned.PredictedIndex = 0
+			journal := planned.GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal()
+			require.Equal(t, raftcmdpb.PreparationReadJournal_EXECUTION_READY, journal.GetOutcome())
+			require.NotEmpty(t, journal.GetReads())
+
+			_, err = h.admission.Admit(ctx, deposit)
+			require.NoError(t, err)
+
+			result := h.apply(planned)
+			if !tc.firstOK {
+				require.ErrorIs(t, result.Error, domain.ErrStaleInputsResolution)
+				// The first simulation never produced a posting to @merchant.
+				// A fresh admission covers that destination after the deposit.
+				_, err := h.admission.Admit(ctx, servicepb.UnsignedApplyRequest("", order))
+				require.NoError(t, err)
+
+				return
+			}
+			require.NoError(t, result.Error)
+			require.Len(t, result.Logs, 1)
+			postings := result.Logs[0].GetCreatedLog().GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().GetPostings()
+			require.Len(t, postings, 1)
+			require.Equal(t, tc.want, postings[0].GetAmount().ToBigInt().Uint64())
+		})
+	}
+}
+
+func TestPreparationExecutionJournalRejectsScopeOnlyWhenUsed(t *testing.T) {
+	t.Parallel()
+
+	const script = `#![feature("experimental-oneof", "experimental-scoped-function", "experimental-mid-script-function-call")]
+send [USD/2 50] (
+  source = oneof {
+    @alice
+    scoped(@reserve, "escrow")
+  }
+  destination = @merchant
+)`
+	h := newMetadataReplayHarness(t)
+	ctx := attributedTestContext(t.Context())
+	request := &servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{
+		Ledger: "metadata-replay",
+		Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_CreateTransaction{
+			CreateTransaction: &servicepb.CreateTransactionPayload{Script: &commonpb.Script{Plain: script}},
+		}},
+	}}}
+	_, err := h.admission.Admit(ctx, metadataReplayRequest("", "deposit"))
+	require.NoError(t, err)
+	for range 2 {
+		res, err := h.admission.Admit(ctx, servicepb.UnsignedApplyRequest("", request))
+		require.NoError(t, err)
+		postings := res.Logs[0].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().GetPostings()
+		require.Len(t, postings, 1)
+		require.Equal(t, "alice", postings[0].GetSource())
+	}
+	_, err = h.admission.Admit(ctx, servicepb.UnsignedApplyRequest("", request))
+	require.ErrorIs(t, err, domain.ErrScopedBalanceUnsupported)
+}
 func TestPreparationReadJournalPreservesDeferredReferenceVerdicts(t *testing.T) {
 	t.Parallel()
 

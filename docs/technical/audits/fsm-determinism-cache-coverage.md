@@ -99,9 +99,15 @@ test cannot prove registry exhaustiveness.
 
 For `PreparationReadJournal`, compare the exact logical sequence across
 replicas with different local histories, including repeated balance reads and
-`latest` resolution. A different call must fail before lookup. A different
-observation must fail before its dependent call. Verify that a matching
-journal still hits the coverage gate when coverage omits its next key.
+`latest` resolution. Selector observations and deferred planning are strict.
+For a prepared VM, check that changed inputs can change postings and continue
+on covered paths, an unexpected uncovered access retries before lookup, and a
+matching journal call still hits the coverage gate when its key is missing.
+Combine an earlier expected output with missing coverage and a later
+unplanned uncovered output. Verify the earlier coverage miss takes precedence.
+Inject a transient read failure during VM simulation. The incomplete trace
+must use the preparation-gap path. Check that the retained outcome and an
+eligible reference skip take precedence.
 Check that retries and reference
 skips complete before any journal read. Check malformed journal entries and
 that an early business verdict does not require the journal to be consumed.
@@ -138,9 +144,11 @@ observation into the proposal, the handler re-derives it from a key it is
 reads — not that the gate catches it afterwards. Reaching the gate for this cause
 is itself the finding, because the gate's documented meaning is an admission bug.
 
-Check the ordering for a revert's always-declared, journaled target and for all journaled
-Numscript reads. A changed value must be retryable. A matching journal entry
-must reach the coverage gate in both successful and deferred preparation.
+Check that a revert's always-declared journaled target retries on a changed
+value. For Numscript, exercise a changed VM input that redirects a posting
+to a new destination, including when the VM never loads that balance.
+A matching journal entry must reach the coverage gate in both successful and
+deferred preparation.
 Exercise repeated calls at constant coverage, exhaustion of the per-order and
 per-batch recording budgets, and rejection of an oversized proposal before
 Raft. Exercise a successful second admission, and deferred planning after

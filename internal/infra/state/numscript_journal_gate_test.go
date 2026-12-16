@@ -29,29 +29,69 @@ type journalGateSource struct{}
 func (journalGateSource) Balance(_, _, _ string) (*big.Int, error)   { return big.NewInt(1000), nil }
 func (journalGateSource) Metadata(_, _ string) (string, bool, error) { return "treasury", true, nil }
 
-func TestPreparationReadJournal_MatchingCallHitsRealCoverageGate(t *testing.T) {
+func TestPreparationExecutionJournal_MatchingCallHitsRealCoverageGate(t *testing.T) {
 	t.Parallel()
 
 	journal := &domain.PreparationReadJournal{}
-	_, err := numscript.DiscoverNumscriptDependenciesWithJournal(
+	_, err := numscript.PrepareNumscriptDependencies(
 		numscript.NewNumscriptCache(16), journalGateScript, nil, "test", journalGateSource{}, false, journal,
 	)
 	require.NoError(t, err)
-	require.Len(t, journal.Reads(), 2)
-
-	for _, outcome := range []raftcmdpb.PreparationReadJournal_Outcome{
-		raftcmdpb.PreparationReadJournal_READY,
-		raftcmdpb.PreparationReadJournal_REPLAN,
-	} {
-		t.Run(outcome.String(), func(t *testing.T) {
-			assertNumscriptReadHitsCoverageGate(t, &raftcmdpb.OrderTechnical{
-				PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: journal.Reads(), Outcome: outcome},
-			})
-		})
-	}
+	require.Len(t, journal.Reads(), 4)
+	missing := domain.NewVolumeKey("test", "treasury", "USD/2", "")
+	assertNumscriptReadHitsCoverageGate(t, journalGateScript, "treasury", "volumes", missing.Bytes(), &raftcmdpb.OrderTechnical{
+		PreparationReadJournal: &raftcmdpb.PreparationReadJournal{
+			Reads: journal.Reads(), Outcome: raftcmdpb.PreparationReadJournal_EXECUTION_READY,
+		},
+	})
 }
 
-func assertNumscriptReadHitsCoverageGate(t *testing.T, technical *raftcmdpb.OrderTechnical) {
+func TestPreparationExecutionJournal_EarlierEffectUsesCoverageGateBeforeLaterStaleEffect(t *testing.T) {
+	t.Parallel()
+
+	const script = `
+vars { account $dest = meta(@config, "payout_account") }
+send [USD/2 1] (source = @world destination = @first)
+send [USD/2 1] (source = @world destination = $dest)
+`
+	journal := &domain.PreparationReadJournal{}
+	_, err := numscript.PrepareNumscriptDependencies(
+		numscript.NewNumscriptCache(16), script, nil, "test", journalGateSource{}, false, journal,
+	)
+	require.NoError(t, err)
+	missing := domain.NewVolumeKey("test", "first", "USD/2", "")
+	assertNumscriptReadHitsCoverageGate(t, script, "reserve", "volumes", missing.Bytes(), &raftcmdpb.OrderTechnical{
+		PreparationReadJournal: &raftcmdpb.PreparationReadJournal{
+			Reads: journal.Reads(), Outcome: raftcmdpb.PreparationReadJournal_EXECUTION_READY,
+		},
+	})
+}
+
+func TestPreparationExecutionJournal_EarlierMetadataEffectUsesCoverageGateBeforeLaterStaleEffect(t *testing.T) {
+	t.Parallel()
+
+	const script = `
+vars { account $dest = meta(@config, "payout_account") }
+send [USD/2 1] (source = @world destination = @bank)
+set_account_meta(@first, "note", "first")
+set_account_meta($dest, "note", "second")
+`
+	journal := &domain.PreparationReadJournal{}
+	_, err := numscript.PrepareNumscriptDependencies(
+		numscript.NewNumscriptCache(16), script, nil, "test", journalGateSource{}, false, journal,
+	)
+	require.NoError(t, err)
+	missing := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: "test", Account: "first"}, Key: "note"}
+	assertNumscriptReadHitsCoverageGate(t, script, "reserve", "account_metadata", missing.Bytes(), &raftcmdpb.OrderTechnical{
+		PreparationReadJournal: &raftcmdpb.PreparationReadJournal{
+			Reads: journal.Reads(), Outcome: raftcmdpb.PreparationReadJournal_EXECUTION_READY,
+		},
+	})
+}
+
+func assertNumscriptReadHitsCoverageGate(
+	t *testing.T, script, currentMeta, missedAttribute string, missedKey []byte, technical *raftcmdpb.OrderTechnical,
+) {
 	t.Helper()
 
 	machine, _, _ := newTestMachine(t)
@@ -66,19 +106,21 @@ func assertNumscriptReadHitsCoverageGate(t *testing.T, technical *raftcmdpb.Orde
 		{ledgerKey.Bytes(), dal.SubAttrLedger},
 		{boundaryKey.Bytes(), dal.SubAttrBoundary},
 		{metadataKey.Bytes(), dal.SubAttrMetadata},
+		{domain.NewVolumeKey("test", "world", "USD/2", "").Bytes(), dal.SubAttrVolume},
+		{domain.NewVolumeKey("test", "bank", "USD/2", "").Bytes(), dal.SubAttrVolume},
 	}
 	executionPlan := &raftcmdpb.ExecutionPlan{}
 	for _, declaration := range declarations {
 		id, _ := attributes.MakeKey(declaration.key)
 		executionPlan.Attributes = append(executionPlan.Attributes, declareTestPlan(id, declaration.kind))
 	}
-	bits := []byte{0b111}
+	bits := []byte{0b11111}
 	factory := NewScopeFactory(machine.writeSet, executionPlan, machine.logger, machine.preloadMissCounter, 42)
 	scope, err := factory.NewScope(bits)
 	require.NoError(t, err)
 	scope.Ledgers().Put(ledgerKey, &commonpb.LedgerInfo{Id: 1, Name: "test"})
 	scope.Boundaries().Put(boundaryKey, &raftcmdpb.LedgerBoundaries{})
-	scope.AccountMetadata().Put(metadataKey, commonpb.NewStringValue("treasury"))
+	scope.AccountMetadata().Put(metadataKey, commonpb.NewStringValue(currentMeta))
 
 	processor, err := processing.NewRequestProcessor(nil, 16)
 	require.NoError(t, err)
@@ -86,7 +128,7 @@ func assertNumscriptReadHitsCoverageGate(t *testing.T, technical *raftcmdpb.Orde
 		Type: &raftcmdpb.Order_LedgerScoped{LedgerScoped: &raftcmdpb.LedgerScopedOrder{
 			Ledger: "test", Payload: &raftcmdpb.LedgerScopedOrder_Apply{Apply: &raftcmdpb.LedgerApplyOrder{
 				Data: &raftcmdpb.LedgerApplyOrder_CreateTransaction{CreateTransaction: &raftcmdpb.CreateTransactionOrder{
-					Script: &commonpb.Script{Plain: journalGateScript},
+					Script: &commonpb.Script{Plain: script},
 				}},
 			}},
 		}},
@@ -96,8 +138,8 @@ func assertNumscriptReadHitsCoverageGate(t *testing.T, technical *raftcmdpb.Orde
 	_, err = processor.ProcessOrders([]*raftcmdpb.Order{order}, factory, machine.writeSet, nil)
 	var miss *ErrCoverageMiss
 	require.ErrorAs(t, err, &miss)
-	require.Equal(t, "volumes", miss.Attribute)
-	require.Equal(t, hex.EncodeToString(domain.NewVolumeKey("test", "treasury", "USD/2", "").Bytes()), miss.CanonicalHex)
+	require.Equal(t, missedAttribute, miss.Attribute)
+	require.Equal(t, hex.EncodeToString(missedKey), miss.CanonicalHex)
 	require.Equal(t, domain.ErrReasonCoverageMiss, miss.Reason())
 	require.NotErrorIs(t, err, domain.ErrStaleInputsResolution)
 }

@@ -267,7 +267,7 @@ func TestClassifyResolutionFailure(t *testing.T) {
 	admission, _ := createTestAdmission(t, createTestStore(t))
 
 	// panicCause produces a GENUINE numscript panic error the real way: a value
-	// source whose Balance panics, driven through DiscoverNumscriptDependencies so
+	// source whose Balance panics, driven through PrepareNumscriptDependencies so
 	// the numscript recover path marks it. panicError is unexported and IsPanic
 	// keys off it, so it cannot be fabricated in this package — it must come from
 	// the real path.
@@ -280,7 +280,7 @@ func TestClassifyResolutionFailure(t *testing.T) {
 			func(string, string, string) (*big.Int, error) { panic("boom: numscript store panic") })
 		source.EXPECT().Metadata(gomock.Any(), gomock.Any()).AnyTimes().Return("", false, nil)
 
-		_, err := numscript.DiscoverNumscriptDependencies(
+		_, err := numscript.PrepareNumscriptDependencies(
 			admission.numscriptCache,
 			`vars {
 	monetary $x = balance(@a, USD)
@@ -289,7 +289,7 @@ send $x (
 	source = @a
 	destination = @b
 )`,
-			nil, testLedgerName, source, false,
+			nil, testLedgerName, source, false, &domain.PreparationReadJournal{},
 		)
 		require.Error(t, err)
 		require.True(t, numscript.IsPanic(err), "the driven cause must be a recovered numscript panic")

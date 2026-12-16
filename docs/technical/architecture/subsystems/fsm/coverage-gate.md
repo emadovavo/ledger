@@ -79,14 +79,13 @@ Both are catastrophic for an FSM that is supposed to be a pure function of its d
 
 A stale admission observation is not one, and must never reach the gate. When a producer derives coverage from a read rather than from request data — a revert's volume keys come from the stored target, not from the request — the declaration is only as good as what the producer saw. Admission reads the local store with no read barrier, so a target that is committed but not yet applied there reads as absent and the order declares no volume keys, while apply reads the real postings.
 
-Numscript dependency resolution has the same boundary: a metadata value may
-select an account whose balance was not declared when admission ran. Orders
-carry the ordered journal of typed calls and their observed values, including
-every repeated call. Apply checks the next call before lookup and compares
-the observation before returning the value to the resolver. A changed value
-returns retryable `STALE_INPUTS_RESOLUTION`. A matching call whose coverage bit
-is missing reaches the gate and raises `COVERAGE_MISS`, including during
-`REPLAN`.
+A changed Numscript observation can redirect execution to a key the producer
+did not declare. A prepared VM can follow changed values while its accesses
+remain covered. If it needs a previously unplanned key outside coverage, it
+returns `STALE_INPUTS_RESOLUTION` before lookup. A journaled key missing from
+coverage reaches the gate and raises `COVERAGE_MISS`, including during
+`REPLAN`. Library selectors and deferred failures use strict verification. See
+[ordered preparation reads](preload.md#ordered-preparation-reads).
 
 Left alone that trips the gate, which would report a legitimate revert as a server defect. The producer therefore binds its observation in the revert target entry in `OrderTechnical.preparation_read_journal` and the handler re-derives it, from state it is already authorized to read, *before* performing the dependent reads: `processRevertTransaction` compares digests before building the reversed postings. See [preload.md](preload.md#coverage-derived-from-a-read-must-bind-that-read) and the [revert-target observation](../admission/README.md#revert-target-observation).
 
@@ -119,10 +118,9 @@ recognise the uncommitted failure and lets operators retain its diagnostics.
 
 A handler that expects a key to be undeclared because of a cross-proposal race
 asks `Scope.IsCovered` first and rejects the order itself, so no miss is
-recorded. The `latest` Numscript selector uses it when a concurrent save advanced
-the pointer. It answers like the gate but must never authorize a read.
-For journaled selectors, the order verifies the observation returned by the
-covered read and rejects stale observations before following them. See
+recorded. A Numscript VM whose input changed uses this probe for a divergent
+access. All covered accesses still go through the gate. Library selectors
+verify the observation returned by a covered read before following it. See
 [ordered preparation reads](preload.md#ordered-preparation-reads).
 
 `INVALID_EXECUTION_PLAN` is a separate plan error. It is also uncommitted:

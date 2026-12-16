@@ -1,8 +1,7 @@
 package numscript
 
 import (
-	"context"
-	"maps"
+	"errors"
 	"math/big"
 
 	numscriptlib "github.com/formancehq/numscript"
@@ -10,8 +9,8 @@ import (
 	"github.com/formancehq/ledger/v3/internal/domain"
 )
 
-// DiscoveryResult holds the Ledger-shaped dependency set resolved from a
-// Numscript script via the upstream ResolveDependencies API.
+// DiscoveryResult holds the Ledger keys observed while preparing a script
+// and the predicted effects for later orders in the batch.
 //
 // ReadVolumes are (account, asset, color) balances the script's resolution
 // consulted (bounded sources, capped/allotment amounts, balance()/overdraft() in
@@ -22,9 +21,7 @@ import (
 // touched volume from cache.
 //
 // ReadMetadata are (account, key) metadata entries meta() consulted;
-// WriteMetadata are entries set_account_meta writes. Only reads must be
-// preloaded for the FSM; writes are tracked for coverage of the metadata the
-// apply path will mutate.
+// WriteMetadata are entries set_account_meta will write.
 //
 // Effects capture what this script WOULD do to state, evaluated against the same
 // source. They let a later order in the SAME atomic batch resolve against the
@@ -46,31 +43,9 @@ type DiscoveryResult struct {
 	MetadataWrites   map[domain.MetadataKey]string
 }
 
-// DiscoverNumscriptDependencies statically resolves the accounts, assets and
-// metadata a Numscript script reads and writes, resolving var origins and
-// posting selectors against the given ValueSource. It replaces the previous
-// emulation-based discovery: oneof branches are fully explored, multi-send is
-// supported, and meta() is honoured (its reads become metadata dependencies).
-//
-// force mirrors the transaction's force flag: with force the resolver sees
-// unlimited balances, so bounded sources still resolve but no real balance is
-// consulted.
-//
-// A failure still returns the dependency sets established before the failure.
-func DiscoverNumscriptDependencies(
-	cache *NumscriptCache,
-	script string,
-	vars map[string]string,
-	ledgerName string,
-	source ValueSource,
-	force bool,
-) (*DiscoveryResult, error) {
-	return DiscoverNumscriptDependenciesWithJournal(cache, script, vars, ledgerName, source, force, nil)
-}
-
-// DiscoverNumscriptDependenciesWithJournal also records the exact reads made
-// by dependency resolution. The speculative VM run uses the original source.
-func DiscoverNumscriptDependenciesWithJournal(
+// PrepareNumscriptDependencies discovers what the VM reads and the keys
+// needed to apply its outputs. It also predicts effects for later orders.
+func PrepareNumscriptDependencies(
 	cache *NumscriptCache,
 	script string,
 	vars map[string]string,
@@ -79,155 +54,74 @@ func DiscoverNumscriptDependenciesWithJournal(
 	force bool,
 	journal *domain.PreparationReadJournal,
 ) (*DiscoveryResult, error) {
-	return discoverNumscriptDependencies(cache, script, vars, ledgerName, source, force, journal, true)
-}
-
-// ReplanNumscriptDependencies repeats planning without simulating business
-// effects. The supplied journal checks the reads through the original failure.
-func ReplanNumscriptDependencies(
-	cache *NumscriptCache,
-	script string,
-	vars map[string]string,
-	ledgerName string,
-	source ValueSource,
-	force bool,
-	journal *domain.PreparationReadJournal,
-) error {
-	_, err := discoverNumscriptDependencies(cache, script, vars, ledgerName, source, force, journal, false)
-
-	return err
-}
-
-func discoverNumscriptDependencies(
-	cache *NumscriptCache,
-	script string,
-	vars map[string]string,
-	ledgerName string,
-	source ValueSource,
-	force bool,
-	journal *domain.PreparationReadJournal,
-	simulate bool,
-) (*DiscoveryResult, error) {
-	entry := cache.getOrParseEntry(script)
-	if entry.script.err != nil {
-		return &DiscoveryResult{}, entry.script.err
-	}
-
-	parsed := entry.script.program
-
-	variablesMap := make(numscriptlib.VariablesMap, len(vars))
-	maps.Copy(variablesMap, vars)
-
 	result := &DiscoveryResult{
-		ReadVolumes:  make(map[domain.VolumeKey]struct{}),
-		ReadMetadata: make(map[domain.MetadataKey]struct{}),
+		ReadVolumes:   make(map[domain.VolumeKey]struct{}),
+		WriteVolumes:  make(map[domain.VolumeKey]struct{}),
+		ReadMetadata:  make(map[domain.MetadataKey]struct{}),
+		WriteMetadata: make(map[domain.MetadataKey]struct{}),
 	}
-	reads := &preparationValueSource{source: source, ledger: ledgerName, journal: journal, discovery: result}
-	resolved, err := SafeResolveDependencies(parsed, context.Background(), variablesMap, NewStore(reads, force))
+	compiled, err := compileFromText(cache, script, vars)
 	if err != nil {
-		return result, &DependencyResolutionError{
-			Cause:                err,
-			MutableReadAttempted: reads.mutableReadAttempted,
-		}
-	}
-	result.WriteVolumes = make(map[domain.VolumeKey]struct{}, len(resolved.AccountsWrites))
-	result.WriteMetadata = make(map[domain.MetadataKey]struct{}, len(resolved.MetaWrites))
-
-	// Ledger volumes are keyed by (ledger, account, asset, color): color IS a
-	// volume dimension, so a colored read dependency preloads its own segregated
-	// bucket. Scope is not modelled — but a scope-qualified read is already
-	// rejected by the Store during SafeResolveDependencies above, so no extra
-	// guard is needed here.
-	for dep := range resolved.AccountsReads {
-		result.ReadVolumes[domain.NewVolumeKey(ledgerName, dep.Account, dep.Asset, dep.Color)] = struct{}{}
+		return result, err
 	}
 
-	// Scope-qualified WRITE dependencies are rejected. Writes are recorded
-	// without touching the Store, so a scoped destination would otherwise be
-	// silently collapsed onto the unscoped (account, asset) volume — a silent
-	// semantic loss, since Ledger account volumes and metadata have no scope
-	// dimension. Color is modelled, so a colored write preloads its own
-	// segregated bucket.
-	scopedWrite := false
-
-	for dep := range resolved.AccountsWrites {
-		if dep.Scope != "" {
-			scopedWrite = true
-
-			continue
-		}
-		result.WriteVolumes[domain.NewVolumeKey(ledgerName, dep.Account, dep.Asset, dep.Color)] = struct{}{}
+	journal.StartExecution()
+	reads := &preparationValueSource{source: source, ledger: ledgerName, journal: journal, discovery: result}
+	executed, execErr := execCompiledScript(compiled, NewVMStore(reads, force))
+	if IsPanic(execErr) {
+		return result, execErr
 	}
-
-	for dep := range resolved.MetaReads {
-		result.ReadMetadata[domain.MetadataKey{
-			AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: dep.Account},
-			Key:        dep.Key,
-		}] = struct{}{}
+	if _, oversized := errors.AsType[*domain.ErrExecutionPlanTooLarge](execErr); oversized {
+		return result, execErr
 	}
-
-	for dep := range resolved.MetaWrites {
-		if dep.Scope != "" {
-			scopedWrite = true
-
-			continue
-		}
-		result.WriteMetadata[domain.MetadataKey{
-			AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: dep.Account},
-			Key:        dep.Key,
-		}] = struct{}{}
+	if reads.readError != nil {
+		return result, &SimulationReadError{Cause: reads.readError}
 	}
-
-	// Compile after resolution, so a script resolution rejects (e.g. asset
-	// scaling, a scope-qualified read) keeps its specific error. A compile
-	// failure is returned bare, not as a DependencyResolutionError: it depends
-	// only on the script and vars, never on state, so admission terminates it
-	// as a freezable validation failure (or surfaces a panic loudly).
-	compiled, compileErr := compileScript(entry, vars)
-	if compileErr != nil {
-		return result, compileErr
-	}
-
-	if scopedWrite {
-		return result, domain.ErrScopedBalanceUnsupported
-	}
-	if !simulate {
-		return result, nil
-	}
-
-	// Compute this script's effects (net balance deltas + metadata writes) by
-	// executing it against the same source. A later order in the same atomic
-	// batch resolves against pre-batch storage plus these effects, mirroring the
-	// FSM's sequential apply over a mutated WriteSet (EN-1406 P1-1). It runs the
-	// locally compiled script on the VM — the engine the FSM uses — so the
-	// predicted effects match the FSM when both see the same state.
-	//
-	// Effects are best-effort: a runtime failure here (insufficient funds against
-	// admission-time state, overflow, …) is NOT an admission rejection. Balance
-	// enforcement is the FSM's authoritative job — admission's contract is to
-	// preload the right keys and bind the preparation reads, both already done
-	// above. If the script can't execute against the state visible now, it simply
-	// contributes no intra-batch effects; the order is still proposed and the FSM
-	// produces the definitive outcome (and the preparation journal catches any
-	// divergence between admission-time and apply-time state). Running the check
-	// here as a hard reject would prematurely fail orders that the FSM would
-	// accept once earlier same-batch or concurrent orders have moved balances.
-	execResult, execErr := execCompiledScript(compiled, NewVMStore(source, force))
 	if execErr != nil {
-		// A recovered numscript-library panic is a "should not happen"
-		// (CLAUDE.md invariant #7) and must surface loudly — exactly like the
-		// SafeResolveDependencies path above and the FSM re-resolution
-		// (processor_transaction_numscript.go). Only genuine runtime failures
-		// (insufficient funds against admission-time state, overflow, …) stay
-		// best-effort here: admission's contract is preload + preparation reads,
-		// and the FSM produces the authoritative outcome.
-		if IsPanic(execErr) {
-			return result, execErr
+		var failure *domain.ErrNumscriptExecution
+		if errors.As(execErr, &failure) &&
+			(failure.Details.GetNumscriptMetadataNotFound() != nil || failure.Details.GetNumscriptBadMetaValue() != nil) {
+			return result, &DependencyResolutionError{Cause: execErr, MutableReadAttempted: reads.mutableReadAttempted}
 		}
 
+		// Business failures are decided by the FSM using its current inputs.
 		return result, nil
 	}
 
+	// Only the valid posting prefix can reach the volume gate. Metadata is
+	// staged after all script metadata rows have been validated by the FSM.
+	validEffects := true
+	for i, posting := range executed.Postings {
+		if posting.SourceScope != "" || posting.DestinationScope != "" {
+			executed.Postings = executed.Postings[:i]
+			validEffects = false
+
+			break
+		}
+	}
+	for _, row := range executed.AccountsMetadata {
+		if row.Scope != "" {
+			validEffects = false
+
+			break
+		}
+	}
+	if !validEffects {
+		executed.AccountsMetadata = nil
+	}
+	if err := TraceExecutionEffects(journal, ledgerName, executed); err != nil {
+		return result, err
+	}
+	collectExecutionEffects(result, ledgerName, executed)
+	if !validEffects {
+		result.NetBalanceDeltas = nil
+		result.MetadataWrites = nil
+	}
+
+	return result, nil
+}
+
+func collectExecutionEffects(result *DiscoveryResult, ledgerName string, execResult numscriptlib.ExecutionResult) {
 	result.NetBalanceDeltas = make(map[domain.VolumeKey]*big.Int)
 	for _, posting := range execResult.Postings {
 		if posting.Amount == nil {
@@ -241,20 +135,22 @@ func discoverNumscriptDependencies(
 
 		dstKey := domain.NewVolumeKey(ledgerName, posting.Destination, posting.Asset, posting.Color)
 		addBalanceDelta(result.NetBalanceDeltas, dstKey, posting.Amount)
+		result.WriteVolumes[srcKey] = struct{}{}
+		result.WriteVolumes[dstKey] = struct{}{}
 	}
 
 	if len(execResult.AccountsMetadata) > 0 {
 		result.MetadataWrites = make(map[domain.MetadataKey]string, len(execResult.AccountsMetadata))
 		for _, row := range execResult.AccountsMetadata {
 			// The library renders metadata values to their stored string form.
-			result.MetadataWrites[domain.MetadataKey{
+			key := domain.MetadataKey{
 				AccountKey: domain.AccountKey{LedgerName: ledgerName, Account: row.Account},
 				Key:        row.Key,
-			}] = row.Value
+			}
+			result.MetadataWrites[key] = row.Value
+			result.WriteMetadata[key] = struct{}{}
 		}
 	}
-
-	return result, nil
 }
 
 // addBalanceDelta accumulates delta into m[key], allocating a fresh big.Int the
