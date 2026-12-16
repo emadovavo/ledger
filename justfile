@@ -150,15 +150,16 @@ lint:
     run_lint() {
         just --no-dotenv --justfile "{{justfile()}}" --working-directory "$PWD" "$1"
     }
-    LEDGER_SKIP_TESTIFY_CALLBACKS=1 run_lint lint-root >"$logs/root.log" 2>&1 &
-    pid_root=$!
+    # With a cold lint cache the root run needs about 5 GiB. Running the other
+    # modules at the same time exhausts the 8 GB CI runner, so root runs first.
+    LEDGER_SKIP_TESTIFY_CALLBACKS=1 run_lint lint-root || status=1
     run_lint lint-scripts >"$logs/scripts.log" 2>&1 &
     pid_scripts=$!
     run_lint lint-operator >"$logs/operator.log" 2>&1 &
     pid_operator=$!
     run_lint lint-workload >"$logs/workload.log" 2>&1 &
     pid_workload=$!
-    for item in "root:$pid_root" "scripts:$pid_scripts" "operator:$pid_operator" "workload:$pid_workload"; do
+    for item in "scripts:$pid_scripts" "operator:$pid_operator" "workload:$pid_workload"; do
         name=${item%%:*}
         pid=${item#*:}
         wait "$pid" || status=1
