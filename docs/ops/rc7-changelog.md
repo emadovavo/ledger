@@ -58,6 +58,9 @@
   Clients now receive `NUMSCRIPT_METADATA_NOT_FOUND` or
   `NUMSCRIPT_BAD_META_VALUE` with `account` and `key`. The former `scope`
   or `source` fact is absent.
+- VM execution reports an asset mismatch as `NUMSCRIPT_ASSET_MISMATCH` with
+  `expected` and `got`, and a negative balance as `NUMSCRIPT_NEGATIVE_BALANCE`
+  with `account` and `amount`. Both retain `NUMSCRIPT_EXECUTION_ERROR`.
 - Asset colors, account interpolation, mid-script calls, `get_amount()` and
   `get_asset()` no longer require a feature pragma.
 - `save` preserves an account's negative balance when setting aside funds.
