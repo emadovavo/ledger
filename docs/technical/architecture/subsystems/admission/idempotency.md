@@ -298,6 +298,16 @@ A mutable read attempted before failing — even one that itself errored — mak
 
 A failure no state read caused is forwarded with a `REPLAN` journal when the script is a library reference under a key. The FSM re-plans it over the keys admission declared and reaches the same failure, which it audits and freezes when it is definitive. For an inline script the FSM cannot skip, admission terminates immediately and surfaces the real Numscript cause.
 
+### Failures reached through a state read
+
+When a keyed script can reach a failure only after reading a balance or
+metadata value, admission must preserve an outcome the FSM retained when that
+value led elsewhere. A different value may have caused the batch to reach Raft
+and freeze the outcome of an earlier order. A deterministic failure reached
+through a read is forwarded with a `REPLAN` journal. The FSM first looks up the
+key. If the key is fresh, it checks the order's prologue and re-plans against
+the journaled reads. See [the keyed batch example](admission-terminal-verdicts.md#deterministic-failure-behind-a-state-read-does-not-qualify-forwarded-2508).
+
 ## TTL and Eviction
 
 ### Configuration

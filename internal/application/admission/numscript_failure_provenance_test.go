@@ -152,8 +152,7 @@ send $amt (
 		keyed := scriptOrder(testLedgerName, script)
 		require.NoError(t, runResolveProvenance(t, admission, []*raftcmdpb.Order{keyed}, true),
 			"under a key the FSM decides a failure reached through a state read")
-		require.True(t, keyed.GetTechnical().GetNumscriptPlanningFailed())
-		require.False(t, keyed.GetTechnical().GetPreloadUnavailable())
+		require.Equal(t, raftcmdpb.PreparationReadJournal_REPLAN, keyed.GetTechnical().GetPreparationReadJournal().GetOutcome())
 	})
 
 	// Contrast with the regression: a library reference with the SAME no-read
