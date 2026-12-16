@@ -204,6 +204,7 @@ func stageLedgerExecution(ledger string, order ledgerExecutionOrder, postings []
 			assetCache:       ctx.AssetCache,
 			preparationReads: ctx.PreparationReads,
 			verifyExecution:  ctx.PreparationOutcome == raftcmdpb.PreparationReadJournal_EXECUTION_READY,
+			expectedOutputs:  ctx.expectedOutputs,
 		}
 		result, err = producer.produceExecution(s, ledger, force, script)
 	} else {
@@ -442,7 +443,7 @@ func writeExecutionAccountMetadata(
 		for _, key := range slices.Sorted(maps.Keys(values)) {
 			metaKey := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: ledger, Account: account}, Key: key}
 			if _, scripted := script[account][key]; scripted && inputChanged &&
-				!coversScriptOutput(ctx.Scope, dal.SubAttrMetadata, metaKey, metaKey.AccountKey) {
+				isNewUncoveredScriptOutput(ctx.Scope, dal.SubAttrMetadata, metaKey, metaKey.AccountKey, ctx.expectedOutputs) {
 				return domain.ErrStaleInputsResolution
 			}
 			// Put stages a write. Surface missing coverage here before a

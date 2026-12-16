@@ -3,6 +3,7 @@ package domain
 import (
 	"bytes"
 	"fmt"
+	"slices"
 )
 
 // PreparationReadKind separates the logical reads in the persisted journal.
@@ -28,6 +29,36 @@ const (
 	maxPreparationReadsPerOrder = 16 << 10
 	maxPreparationReadsPerBatch = 512 << 10
 )
+
+// PreparedExecutionOutputs is the sorted set of fingerprints for predicted outputs.
+// It identifies an omitted declaration without granting access to the key.
+type PreparedExecutionOutputs [][]byte
+
+func (outputs PreparedExecutionOutputs) IsCanonical() bool {
+	for i, fingerprint := range outputs {
+		if len(fingerprint) != preparationFingerprintSize || (i > 0 && bytes.Compare(outputs[i-1], fingerprint) >= 0) {
+			return false
+		}
+	}
+
+	return true
+}
+
+func (outputs PreparedExecutionOutputs) Contains(kind byte, key PreparationReadKey) bool {
+	_, found := slices.BinarySearchFunc(outputs, PreparationOutputFingerprint(kind, key), bytes.Compare)
+
+	return found
+}
+
+// PreparationOutputFingerprint binds an output's attribute code and canonical key.
+func PreparationOutputFingerprint(kind byte, key PreparationReadKey) []byte {
+	hash := NewObservationHasher()
+	hash.WriteStringField("preparation-output-key-v1")
+	hash.WriteRaw([]byte{kind})
+	hash.WriteField(key.Bytes())
+
+	return hash.Sum()[:preparationFingerprintSize]
+}
 
 // PreparationReadBudget bounds recording across all scripted orders in an
 // admission batch. One entry costs 34 bytes on the wire, including framing.

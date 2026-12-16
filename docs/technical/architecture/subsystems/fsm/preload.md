@@ -157,9 +157,13 @@ reached key outside both the trace and coverage yields
 `STALE_INPUTS_RESOLUTION` before it is read. An expected key missing from
 coverage reaches the gate and yields `COVERAGE_MISS`. Applying a posting
 reads the existing source and destination volumes, so both reads require
-coverage. If a changed VM input leads to an uncovered posting destination
-or source, apply requests re-admission before reading the volume. With
-matching VM inputs, an undeclared volume read yields `COVERAGE_MISS`.
+coverage. When the VM read mutable state during preparation, the journal
+also carries `expected_outputs`, a sorted set of 16-byte fingerprints of
+the distinct typed output keys. An uncovered output in that set still reaches
+the gate after a VM input changes. An uncovered output outside the set after
+an input change requests re-admission before accessing its key. These
+fingerprints do not grant coverage or count toward the read budget. The
+serialized proposal size limit includes their bytes.
 
 An account-metadata assignment stages the new value directly. The indexer
 gets the previous value from its reverse index. An execution with no VM
@@ -170,9 +174,9 @@ from an earlier write in the batch.
 
 When an execution has journaled VM reads, apply checks the declared
 account-metadata destinations. That check yields `COVERAGE_MISS` for an
-undeclared metadata key with matching inputs. If a changed VM input takes
-a script-generated assignment outside its prepared coverage, apply requests
-re-admission.
+undeclared metadata key with matching inputs or for an expected metadata
+output with missing coverage. If a changed VM input redirects a script-generated
+assignment to a new uncovered key, apply requests re-admission.
 
 A trace mismatch without an observed change or a malformed entry reached
 by the verifier yields `INVALID_EXECUTION_PLAN`. Uncommitted rejections

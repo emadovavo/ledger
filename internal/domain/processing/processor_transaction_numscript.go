@@ -21,6 +21,7 @@ type numscriptPostingProducer struct {
 	assetCache       map[string]cachedAssetPrecision
 	preparationReads *domain.PreparationReadJournal
 	verifyExecution  bool
+	expectedOutputs  domain.PreparedExecutionOutputs
 }
 
 func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, force bool, script *commonpb.Script) (*produceResult, domain.Describable) {
@@ -123,7 +124,7 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 		// Update source output (money going out)
 		sourceKey := domain.NewVolumeKey(ledgerName, posting.Source, posting.Asset, posting.Color)
 
-		if inputChanged && !coversScriptOutput(s, dal.SubAttrVolume, sourceKey, sourceKey.AccountKey) {
+		if inputChanged && isNewUncoveredScriptOutput(s, dal.SubAttrVolume, sourceKey, sourceKey.AccountKey, p.expectedOutputs) {
 			return nil, domain.ErrStaleInputsResolution
 		}
 
@@ -163,7 +164,7 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 		// Update destination input (money coming in)
 		destKey := domain.NewVolumeKey(ledgerName, posting.Destination, posting.Asset, posting.Color)
 
-		if inputChanged && !coversScriptOutput(s, dal.SubAttrVolume, destKey, destKey.AccountKey) {
+		if inputChanged && isNewUncoveredScriptOutput(s, dal.SubAttrVolume, destKey, destKey.AccountKey, p.expectedOutputs) {
 			return nil, domain.ErrStaleInputsResolution
 		}
 
@@ -270,10 +271,10 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 	}, nil
 }
 
-// Changed VM inputs may produce a new output. Check coverage before touching
-// the corresponding key. The normal scope gate still guards every access.
-func coversScriptOutput(s Scope, kind byte, key CoverageKey, account domain.AccountKey) bool {
-	return s.IsCovered(kind, key) && s.IsCovered(dal.SubAttrAccountIncarnation, account)
+// A changed input can introduce an uncovered output. An expected output must
+// still reach the scope gate so a missing declaration surfaces as a violation.
+func isNewUncoveredScriptOutput(s Scope, kind byte, key domain.PreparationReadKey, account domain.AccountKey, expected domain.PreparedExecutionOutputs) bool {
+	return (!s.IsCovered(kind, key) || !s.IsCovered(dal.SubAttrAccountIncarnation, account)) && !expected.Contains(kind, key)
 }
 
 // replanFailedScript repeats a failed compilation or VM execution without

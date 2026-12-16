@@ -1,8 +1,10 @@
 package state
 
 import (
+	"bytes"
 	"encoding/hex"
 	"math/big"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -46,7 +48,7 @@ func TestPreparationExecutionJournal_MatchingCallHitsRealCoverageGate(t *testing
 	})
 }
 
-func TestPreparationExecutionJournal_UncoveredVolumeHitsGateWithUnchangedInputs(t *testing.T) {
+func TestPreparationExecutionJournal_ExpectedUncoveredVolumeHitsGate(t *testing.T) {
 	t.Parallel()
 
 	const script = `
@@ -60,14 +62,20 @@ send [USD/2 1] (source = @world destination = $dest)
 	)
 	require.NoError(t, err)
 	missing := domain.NewVolumeKey("test", "first", "USD/2", "")
-	assertNumscriptReadHitsCoverageGate(t, script, "treasury", "volumes", missing.Bytes(), &raftcmdpb.OrderTechnical{
-		PreparationReadJournal: &raftcmdpb.PreparationReadJournal{
-			Reads: journal.Reads(), Outcome: raftcmdpb.PreparationReadJournal_EXECUTION_READY,
-		},
-	})
+	for _, currentDestination := range []string{"treasury", "reserve"} {
+		t.Run(currentDestination, func(t *testing.T) {
+			t.Parallel()
+			assertNumscriptReadHitsCoverageGate(t, script, currentDestination, "volumes", missing.Bytes(), &raftcmdpb.OrderTechnical{
+				PreparationReadJournal: &raftcmdpb.PreparationReadJournal{
+					Reads: journal.Reads(), Outcome: raftcmdpb.PreparationReadJournal_EXECUTION_READY,
+					ExpectedOutputs: [][]byte{domain.PreparationOutputFingerprint(dal.SubAttrVolume, missing)},
+				},
+			})
+		})
+	}
 }
 
-func TestPreparationExecutionJournal_UncoveredMetadataHitsGateWithUnchangedInputs(t *testing.T) {
+func TestPreparationExecutionJournal_ExpectedUncoveredMetadataHitsGate(t *testing.T) {
 	t.Parallel()
 
 	const script = `
@@ -82,11 +90,22 @@ set_account_meta($dest, "note", "second")
 	)
 	require.NoError(t, err)
 	missing := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: "test", Account: "first"}, Key: "note"}
-	assertNumscriptReadHitsCoverageGate(t, script, "treasury", "account_metadata", missing.Bytes(), &raftcmdpb.OrderTechnical{
-		PreparationReadJournal: &raftcmdpb.PreparationReadJournal{
-			Reads: journal.Reads(), Outcome: raftcmdpb.PreparationReadJournal_EXECUTION_READY,
-		},
-	})
+	outputs := [][]byte{
+		domain.PreparationOutputFingerprint(dal.SubAttrVolume, domain.NewVolumeKey("test", "world", "USD/2", "")),
+		domain.PreparationOutputFingerprint(dal.SubAttrVolume, domain.NewVolumeKey("test", "bank", "USD/2", "")),
+		domain.PreparationOutputFingerprint(dal.SubAttrMetadata, missing),
+	}
+	slices.SortFunc(outputs, bytes.Compare)
+	for _, currentDestination := range []string{"treasury", "reserve"} {
+		t.Run(currentDestination, func(t *testing.T) {
+			t.Parallel()
+			assertNumscriptReadHitsCoverageGate(t, script, currentDestination, "account_metadata", missing.Bytes(), &raftcmdpb.OrderTechnical{
+				PreparationReadJournal: &raftcmdpb.PreparationReadJournal{
+					Reads: journal.Reads(), Outcome: raftcmdpb.PreparationReadJournal_EXECUTION_READY, ExpectedOutputs: outputs,
+				},
+			})
+		})
+	}
 }
 
 func assertNumscriptReadHitsCoverageGate(
@@ -108,13 +127,15 @@ func assertNumscriptReadHitsCoverageGate(
 		{metadataKey.Bytes(), dal.SubAttrMetadata},
 		{domain.NewVolumeKey("test", "world", "USD/2", "").Bytes(), dal.SubAttrVolume},
 		{domain.NewVolumeKey("test", "bank", "USD/2", "").Bytes(), dal.SubAttrVolume},
+		{(domain.AccountKey{LedgerName: "test", Account: "world"}).Bytes(), dal.SubAttrAccountIncarnation},
+		{(domain.AccountKey{LedgerName: "test", Account: "bank"}).Bytes(), dal.SubAttrAccountIncarnation},
 	}
 	executionPlan := &raftcmdpb.ExecutionPlan{}
 	for _, declaration := range declarations {
 		id, _ := attributes.MakeKey(declaration.key)
 		executionPlan.Attributes = append(executionPlan.Attributes, declareTestPlan(id, declaration.kind))
 	}
-	bits := []byte{0b11111}
+	bits := []byte{0b1111111}
 	factory := NewScopeFactory(machine.writeSet, executionPlan, machine.logger, machine.preloadMissCounter, 42)
 	scope, err := factory.NewScope(bits)
 	require.NoError(t, err)

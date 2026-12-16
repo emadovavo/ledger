@@ -58,6 +58,7 @@ type Context struct {
 	// PreparationOutcome selects execution, re-planning, or a preparation failure.
 	PreparationOutcome raftcmdpb.PreparationReadJournal_Outcome
 	preparationLimit   *raftcmdpb.ExecutionPlanLimit
+	expectedOutputs    domain.PreparedExecutionOutputs
 
 	// batchInitialNextTxID is the NextTransactionId each ledger carried before
 	// this batch mutated it, captured by processApply on the first *apply* order
@@ -575,6 +576,7 @@ func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Co
 	ctx.PreparationOutcome = raftcmdpb.PreparationReadJournal_READY
 	ctx.PreparationReads = nil
 	ctx.preparationLimit = nil
+	ctx.expectedOutputs = nil
 	if journal := order.GetTechnical().GetPreparationReadJournal(); journal != nil && !ctx.auditReplay {
 		apply := order.GetLedgerScoped().GetApply()
 		create := apply.GetCreateTransaction()
@@ -586,6 +588,10 @@ func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Co
 		if journal.GetLimitExceeded() != nil && ctx.PreparationOutcome != raftcmdpb.PreparationReadJournal_READ_LIMIT_EXCEEDED {
 			return nil, &domain.ErrInvalidExecutionPlan{Reason_: "preparation journal carries an unexpected read limit"}
 		}
+		if len(journal.GetExpectedOutputs()) != 0 && ctx.PreparationOutcome != raftcmdpb.PreparationReadJournal_EXECUTION_READY &&
+			ctx.PreparationOutcome != raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE {
+			return nil, &domain.ErrInvalidExecutionPlan{Reason_: "only a VM execution journal can carry expected outputs"}
+		}
 		switch ctx.PreparationOutcome {
 		case raftcmdpb.PreparationReadJournal_READY:
 			if !scripted && apply.GetRevertTransaction() == nil {
@@ -595,6 +601,10 @@ func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Co
 		case raftcmdpb.PreparationReadJournal_EXECUTION_READY:
 			if !scripted {
 				return nil, &domain.ErrInvalidExecutionPlan{Reason_: "only scripted orders can carry a VM execution journal"}
+			}
+			ctx.expectedOutputs = journal.GetExpectedOutputs()
+			if !ctx.expectedOutputs.IsCanonical() {
+				return nil, &domain.ErrInvalidExecutionPlan{Reason_: "invalid expected output fingerprints"}
 			}
 			ctx.PreparationReads = domain.VerifyPreparationReads(journal.GetReads())
 		case raftcmdpb.PreparationReadJournal_REPLAN:
@@ -634,6 +644,9 @@ func (p *RequestProcessor) processOrder(order *raftcmdpb.Order, s Scope, ctx *Co
 func preparationGapVerdict(order *raftcmdpb.Order, journal *raftcmdpb.PreparationReadJournal) domain.Describable {
 	if len(journal.GetReads()) != 0 {
 		return &domain.ErrInvalidExecutionPlan{Reason_: "preload-unavailable journal carries preparation reads"}
+	}
+	if len(journal.GetExpectedOutputs()) != 0 {
+		return &domain.ErrInvalidExecutionPlan{Reason_: "preload-unavailable journal carries expected outputs"}
 	}
 	if !skipsOnReferenceConflict(order) {
 		return domain.ErrPreloadUnavailable

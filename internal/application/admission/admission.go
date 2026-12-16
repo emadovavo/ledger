@@ -1,6 +1,7 @@
 package admission
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -2337,7 +2338,11 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 
 		declareScriptCoverage(p, orderNeeds, discovered)
 
-		orderTechnical(order).PreparationReadJournal = &raftcmdpb.PreparationReadJournal{Reads: journal.Reads(), Outcome: outcome}
+		preparation := &raftcmdpb.PreparationReadJournal{Reads: journal.Reads(), Outcome: outcome}
+		if outcome == raftcmdpb.PreparationReadJournal_EXECUTION_READY && (len(discovered.ReadVolumes) != 0 || len(discovered.ReadMetadata) != 0) {
+			preparation.ExpectedOutputs = fingerprintScriptOutputs(ledgerName, discovered, createTx.CreateTransaction.GetAccountMetadata())
+		}
+		orderTechnical(order).PreparationReadJournal = preparation
 
 		// For references: preload the content for the version admission observed
 		// (the discovered greatest for "latest", or the exact semver). The FSM
@@ -2377,6 +2382,27 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 	}
 
 	return nil
+}
+
+func fingerprintScriptOutputs(ledger string, discovered *numscript.DiscoveryResult, accountMetadata map[string]*commonpb.MetadataMap) [][]byte {
+	outputs := make([][]byte, 0, len(discovered.WriteVolumes)+len(discovered.WriteMetadata))
+	for key := range discovered.WriteVolumes {
+		outputs = append(outputs, domain.PreparationOutputFingerprint(dal.SubAttrVolume, key))
+	}
+	for key := range discovered.WriteMetadata {
+		outputs = append(outputs, domain.PreparationOutputFingerprint(dal.SubAttrMetadata, key))
+	}
+	for account, metadata := range accountMetadata {
+		for key := range metadata.GetValues() {
+			canonical := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: ledger, Account: account}, Key: key}
+			if _, predicted := discovered.WriteMetadata[canonical]; !predicted {
+				outputs = append(outputs, domain.PreparationOutputFingerprint(dal.SubAttrMetadata, canonical))
+			}
+		}
+	}
+	slices.SortFunc(outputs, bytes.Compare)
+
+	return slices.CompactFunc(outputs, bytes.Equal)
 }
 
 // declareScriptCoverage declares every key a script's planning read or will
