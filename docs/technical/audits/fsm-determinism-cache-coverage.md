@@ -103,8 +103,28 @@ replicas with different local histories, including repeated balance reads and
 For a prepared VM, check that changed inputs can change postings and continue
 on covered paths, an unexpected uncovered access retries before lookup, and a
 matching journal call still hits the coverage gate when its key is missing.
-Combine an earlier expected output with missing coverage and a later
-unplanned uncovered output. Verify the earlier coverage miss takes precedence.
+For the branch-change and re-admission case, use
+`TestPreparationReadJournalRetriesUncoveredOneofFallback` in
+`internal/application/admission/preparation_reads_test.go`. It applies a debit
+after admission and before the scripted proposal applies. With fallback
+coverage the original proposal commits. Without fallback coverage it returns
+`STALE_INPUTS_RESOLUTION` before audit or key retention. Re-admission with the
+same key commits the fallback posting once and a later retry replays it.
+The Antithesis transaction oracle does not verify this coverage boundary.
+
+Verify that posting volumes use one coverage entry per distinct key. With
+matching VM observations, an undeclared volume read reaches the coverage
+gate. After a changed VM input, an uncovered volume causes a retry before
+lookup. Repeat at least 8,192 postings over the same volume keys after one
+metadata read and check that the journal holds just that read.
+
+With an empty VM trace and valid incarnation coverage, an account-metadata
+assignment can stage its new value without metadata-key coverage. A later
+`meta()` must have coverage in its own order, including for a value staged
+earlier in the batch. With journaled VM reads, check that a missing declared
+metadata destination yields `COVERAGE_MISS` with matching inputs. If an input
+changes and redirects a script-generated assignment outside its prepared
+coverage, check that it requests re-admission.
 Inject a transient read failure during VM simulation. The incomplete trace
 must use the preparation-gap path. Check that the retained outcome and an
 eligible reference skip take precedence.

@@ -32,7 +32,7 @@ send $amount (source = @world destination = @bank:journal-proof)`
 	order := createTransactionOrder(ledger, false)
 	order.GetLedgerScoped().GetApply().GetCreateTransaction().Script = &commonpb.Script{Plain: script}
 	order.Technical = &raftcmdpb.OrderTechnical{PreparationReadJournal: &raftcmdpb.PreparationReadJournal{Reads: journal.Reads(), Outcome: raftcmdpb.PreparationReadJournal_EXECUTION_READY}}
-	require.Len(t, order.GetTechnical().GetPreparationReadJournal().GetReads(), 3)
+	require.Len(t, order.GetTechnical().GetPreparationReadJournal().GetReads(), 1)
 	proposal := makeProposal(2, order)
 	for _, account := range []string{"world", "bank", "bank:journal-proof"} {
 		key := domain.NewVolumeKey(ledger, account, "USD/2", "")

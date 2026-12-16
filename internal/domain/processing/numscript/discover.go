@@ -54,18 +54,28 @@ func PrepareNumscriptDependencies(
 	force bool,
 	journal *domain.PreparationReadJournal,
 ) (*DiscoveryResult, error) {
+	compiled, err := CompileFromText(cache, script, vars)
+	if err != nil {
+		return &DiscoveryResult{}, err
+	}
+
+	return compiled.PrepareDependencies(ledgerName, source, force, journal)
+}
+
+// PrepareDependencies simulates a script whose source and arguments have been compiled.
+func (compiled *CompiledScript) PrepareDependencies(
+	ledgerName string,
+	source ValueSource,
+	force bool,
+	journal *domain.PreparationReadJournal,
+) (*DiscoveryResult, error) {
 	result := &DiscoveryResult{
 		ReadVolumes:   make(map[domain.VolumeKey]struct{}),
 		WriteVolumes:  make(map[domain.VolumeKey]struct{}),
 		ReadMetadata:  make(map[domain.MetadataKey]struct{}),
 		WriteMetadata: make(map[domain.MetadataKey]struct{}),
 	}
-	compiled, err := compileFromText(cache, script, vars)
-	if err != nil {
-		return result, err
-	}
 
-	journal.StartExecution()
 	reads := &preparationValueSource{source: source, ledger: ledgerName, journal: journal, discovery: result}
 	executed, execErr := execCompiledScript(compiled, NewVMStore(reads, force))
 	if IsPanic(execErr) {
@@ -108,9 +118,6 @@ func PrepareNumscriptDependencies(
 	}
 	if !validEffects {
 		executed.AccountsMetadata = nil
-	}
-	if err := TraceExecutionEffects(journal, ledgerName, executed); err != nil {
-		return result, err
 	}
 	collectExecutionEffects(result, ledgerName, executed)
 	if !validEffects {

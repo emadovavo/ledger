@@ -221,31 +221,36 @@ The same script sent inline qualifies: its text is in the request.
 
 ### Deterministic failure behind a state read: does not qualify (forwarded, #2508)
 
-A keyed batch holds two orders. The first references `fees@1.0.0`, which does
-not exist. The second is an inline script that binds `meta(@cfg, "dest")` to a
-variable and then sends from a scaling source, which planning always rejects.
-`cfg` has no `dest`.
+A deterministic check can depend on state for its position in admission. If
+planning reaches the check only after a balance or metadata read succeeds,
+another value can cause admission to propose the batch and the FSM to retain an
+earlier order's verdict. For a keyed request, a failure reached through such a
+read goes to the FSM with a `REPLAN` journal. See [the replay contract](idempotency.md#failures-reached-through-a-state-read).
 
-1. Admission: planning the second order stops on the missing metadata. That
-   failure is state-dependent, so the order is forwarded with
-   `preload_unavailable`. The batch is proposed.
-2. FSM: the first order is refused with `NUMSCRIPT_NOT_FOUND`, which the key
-   freezes.
-3. `dest` is set on `cfg`. The client retries the identical bytes.
-4. Admission: planning passes the metadata read and reaches the scaling
-   source. Refusing it returns a validation error for a key that holds
-   `NUMSCRIPT_NOT_FOUND`.
+### Unsupported Numscript features and static compile failures
 
-The scaling check is bytes-only, but admission reaches it only in the states
-where the read before it succeeds. It is not
-[evaluated unconditionally](#reading-the-criterion), so it does not qualify.
+Before proposing a library save, admission compiles parsed source without
+binding request arguments. The FSM still decides syntax errors. Ledger's
+compiler policy rejects unsupported asset scaling and `scoped()` in the
+constructs the compiler lowers, even when the script declares the feature
+flag. A fallback that the compiler omits from an uncapped `oneof` can still
+mention a denied feature. That branch produces no executable instructions.
+See the [library save contract](../scripting/numscript-library.md#syntax-validation).
 
-Under a key, admission forwards the order with the re-plan marker whenever
-planning read a balance or metadata value before the failure. The retry in
-step 3 reaches the dedup gate and replays. A fresh key is re-planned by the FSM
-and refused with the failure admission observed, audited and frozen
-([details](idempotency.md#failures-reached-through-a-state-read)). The same
-failure with no read before it qualifies.
+Admission checks library saves and eligible inline scripts across the whole
+batch before starting state-dependent Numscript preparation. A read-limit
+failure on an earlier order therefore cannot hide a static refusal on a
+later order, including on retries after the underlying metadata changes.
+A denied feature, an exceeded compiler capacity limit, a static typing
+error, or an invalid or missing required argument can reject an inline order
+before proposal. With a key, this applies to orders without a
+transaction-reference skip. Without a key, admission rejects the invalid
+inline script regardless of its reference. The refusal creates
+no audit entry or retained outcome, including on requests with a key. A
+corrected request can reuse the key. This changes the order observed on
+`main` when a missing metadata value previously let an earlier order reach
+the FSM. A planning failure for a keyed library reference still goes
+through the FSM so a retained outcome can replay before the script fails.
 
 ### Skip-predicted uncompilable script: does not qualify (forwarded)
 
@@ -273,8 +278,9 @@ was predicted, which is a state-dependent decision. The FSM bypasses it through
 skip matching. It does not qualify.
 
 Admission now plans the script of every order the FSM can skip on its
-reference, whatever it predicts, and forwards a planning failure with the
-re-plan marker instead of refusing it. The retry in step 3 reaches the dedup
+reference, whatever it predicts. It forwards planning failures for keyed
+orders with a re-plan marker. An invalid unkeyed inline script is refused
+before proposal even if admission predicts a skip. The retry in step 3 reaches the dedup
 gate and replays. A fresh request whose reference is absent passes the
 reference prologue, is re-planned by the FSM and is refused with the failure
 admission observed

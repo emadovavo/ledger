@@ -135,9 +135,10 @@ transaction-reference skips. Audit replay derives preparation from business
 intent and does not require the Raft journal.
 Admission compiles the script and runs a single VM simulation against the
 state predicted at this order's position in the batch. The preloads cover
-the VM reads and the keys needed for its outputs. `EXECUTION_READY` journals
-the library selector reads, the VM's balance and metadata reads, and the
-volume and account-metadata effects when the VM observed mutable inputs.
+the VM's reads and the existing volumes needed to apply postings.
+`EXECUTION_READY` journals the library selector reads and the VM's balance
+and metadata reads. Admission also declares predicted account-metadata
+destinations. Coverage declarations use one entry per distinct key.
 A simulated business failure can leave only the completed VM reads in the
 journal. For storage read failures, admission treats the incomplete simulation
 as a preparation gap. An empty trace is valid for a static inline script.
@@ -154,13 +155,28 @@ The VM uses the current covered values. If an observation changed, the VM may
 take a different path using keys already covered for that order. A newly
 reached key outside both the trace and coverage yields
 `STALE_INPUTS_RESOLUTION` before it is read. An expected key missing from
-coverage reaches the gate and yields `COVERAGE_MISS`. The FSM verifies
-each output access at the point where it reads posting volumes or writes
-account metadata. An earlier coverage miss takes precedence over a later
-uncovered effect. A trace mismatch without an observed change or a malformed
-entry reached by the verifier yields
-`INVALID_EXECUTION_PLAN`. Uncommitted rejections discard staged writes and
-leave audit and idempotency outcomes untouched.
+coverage reaches the gate and yields `COVERAGE_MISS`. Applying a posting
+reads the existing source and destination volumes, so both reads require
+coverage. If a changed VM input leads to an uncovered posting destination
+or source, apply requests re-admission before reading the volume. With
+matching VM inputs, an undeclared volume read yields `COVERAGE_MISS`.
+
+An account-metadata assignment stages the new value directly. The indexer
+gets the previous value from its reverse index. An execution with no VM
+reads can stage the assignment without coverage for the metadata key.
+Account incarnation checks still apply. An order that later calls `meta()`
+on the same key needs coverage for its own read, even when the value comes
+from an earlier write in the batch.
+
+When an execution has journaled VM reads, apply checks the declared
+account-metadata destinations. That check yields `COVERAGE_MISS` for an
+undeclared metadata key with matching inputs. If a changed VM input takes
+a script-generated assignment outside its prepared coverage, apply requests
+re-admission.
+
+A trace mismatch without an observed change or a malformed entry reached
+by the verifier yields `INVALID_EXECUTION_PLAN`. Uncommitted rejections
+discard staged writes and leave audit and idempotency outcomes untouched.
 
 RC.7 always journals the selector reads of unresolved library references,
 including the final absent pointer or content. After a matching absence,
@@ -185,7 +201,8 @@ It ships at the RC.7 stopped cutover. RC.6 voters cannot apply it.
 
 Admission records at most 16,384 reads in one scripted order and 524,288
 across the scripted orders in a batch. Each completed call takes 34 wire
-bytes, including framing. These limits count repeated calls to the same key.
+bytes, including framing. These limits count repeated reads of the same key. Repeated postings to the
+same keys consume coverage once per key and do not consume the read budget.
 When the next call would exceed a limit, admission records
 `READ_LIMIT_EXCEEDED` with the size, limit, and unit. The FSM first checks
 idempotency, processes earlier orders, and evaluates the scripted order's

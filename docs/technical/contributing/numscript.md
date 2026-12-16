@@ -4,7 +4,10 @@ Numscript is a domain-specific language (DSL) for expressing financial transacti
 
 ## Overview
 
-This ledger implementation uses the official Numscript library from `github.com/formancehq/numscript`: its parser and dependency resolver analyze scripts at admission, admission compiles scripts to validate and predict effects, and each FSM replica compiles the committed script text and executes it with the register VM — the only execution engine (see [the scripting subsystem](../architecture/subsystems/scripting/numscript-library.md)). All experimental features are **available** (the server imposes no restrictions), but each script must **explicitly opt in** using the `#![feature("...")]` pragma.
+Ledger uses the official Numscript library to parse, compile, and run scripts.
+Admission simulates the compiled script to predict coverage and effects. Each
+FSM replica compiles the committed script text and executes it with the VM
+against current covered values. See the [scripting subsystem](../architecture/subsystems/scripting/numscript-library.md).
 
 ### Key Capabilities
 
@@ -17,17 +20,18 @@ This ledger implementation uses the official Numscript library from `github.com/
 
 ## Enabled Features
 
-All experimental Numscript features are available but must be explicitly opted into per script via the `#![feature("...")]` pragma syntax (e.g., `#![feature("experimental-account-interpolation")]`).
+Account interpolation, asset colors, `get_amount()`, `get_asset()`, and
+mid-script calls are available without a pragma. The `oneof` selector and
+`overdraft()` still require an opt-in.
 
-| Feature Flag | Description |
+| Feature flag | Description |
 |--------------|-------------|
-| `experimental-account-interpolation` | Dynamic account addresses using variable interpolation |
-| `experimental-asset-colors` | Asset coloring for tracking fund origins |
-| `experimental-get-amount-function` | `get_amount()` function to extract amount from monetary values |
-| `experimental-get-asset-function` | `get_asset()` function to extract asset from monetary values |
-| `experimental-mid-script-function-call` | Mid-script function calls (e.g., balance queries during execution) |
-| `experimental-oneof` | `oneof` source/destination selector for conditional routing |
-| `experimental-overdraft-function` | `overdraft()` function for dynamic overdraft calculation |
+| `experimental-oneof` | `oneof` source or destination selector |
+| `experimental-overdraft-function` | `overdraft()` for dynamic overdraft calculation |
+
+Ledger rejects asset scaling and `scoped()` in branches the compiler lowers.
+A pragma cannot enable these features. See
+[the library compiler policy](../architecture/subsystems/scripting/numscript-library.md#syntax-validation).
 
 ## Basic Syntax
 
@@ -498,10 +502,12 @@ re-admitted. A journaled key must always be covered.
 
 #### Scope-qualified accesses
 
-Ledger partitions volumes by color. It rejects a scope-qualified balance
-or metadata read when the VM attempts the read, and a scope-qualified
-output when that output would be applied. An unused branch can contain
-a scope-qualified source without rejecting the script.
+Ledger partitions volumes by color. The compiler rejects `scoped()`
+during library save and inline compilation, including in fallback branches
+that can run. Feature declarations in the script cannot enable it. The
+[static check](../architecture/subsystems/scripting/numscript-library.md#syntax-validation)
+covers the branches the compiler lowers. The VM's Ledger store still checks
+the scope on each access.
 
 #### Intra-batch effect accumulation
 
@@ -549,8 +555,8 @@ A `CreateTransaction` or `ExecuteNumscript` that carries a `reference` and white
 
 A keyed order that resolves a library reference is treated the same way, whether or not the FSM can skip it. The script's content is stored state: the version can be missing on one attempt, which freezes `NUMSCRIPT_NOT_FOUND` under the key, and saved before the next. Refusing the planning failure of the saved script at admission would return it in place of the frozen outcome. Only an inline script's failure is a function of the request alone.
 
-- **Admission** — on a planning failure it declares the keys `PrepareNumscriptDependencies` read before failing and carries the completed reads in a `REPLAN` journal. This applies to any failure when the skip is predicted. Under an idempotency key it applies to the failures admission would otherwise refuse, for an order the FSM can skip and for a library reference, exact or `latest`. A host-context error or a recovered Numscript panic is always refused at admission. State-dependent failures of an order not predicted to skip keep the `PRELOAD_UNAVAILABLE` path above.
-- **FSM** — `processCreateTransaction` runs its prologue first, so an existing reference skips the order. Otherwise `replanFailedScript` repeats compilation and, if it succeeds, runs the VM through the covered scope without staging effects. After consuming the journal, a reproduced definitive failure is audited and frozen. An uncommitted failure, such as an unclassified compile error, leaves the key free. Changed observations, a different read sequence, a read outside coverage, or successful re-planning return retryable `ErrStaleInputsResolution`.
+- **Admission** — on a planning failure it declares the keys `PrepareNumscriptDependencies` read before failing and carries the completed reads in a `REPLAN` journal. A predicted skip forwards planning failures except an unkeyed inline parse, compile, or argument-binding failure. Under an idempotency key it applies to the failures admission would otherwise refuse, for an order the FSM can skip and for a library reference, exact or `latest`. A host-context error or a recovered Numscript panic is always refused at admission. State-dependent failures of an order not predicted to skip keep the `PRELOAD_UNAVAILABLE` path above.
+- **FSM** — `processCreateTransaction` runs its prologue first, so an existing reference skips the order. Otherwise `replanFailedScript` repeats compilation and, if it succeeds, runs the VM through the covered scope without staging effects. After consuming the journal, a reproduced definitive failure is audited and frozen. An uncommitted failure, such as an unclassified compile error, leaves the key free. Changed observations, a different read sequence, or successful re-planning return retryable `STALE_INPUTS_RESOLUTION`. A read that matches the journal and lacks coverage returns `COVERAGE_MISS`.
 
 See the replay contracts for [a skipped scripted transaction](../architecture/subsystems/admission/idempotency.md#replay-after-a-skipped-scripted-transaction) and [a removed or late-saved reference](../architecture/subsystems/admission/idempotency.md#replay-after-a-referenced-script-is-removed).
 

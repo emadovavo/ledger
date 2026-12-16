@@ -114,17 +114,9 @@ func TestForwardOrFail_ProvenanceClassification(t *testing.T) {
 			"the order must NOT be forwarded as PRELOAD_UNAVAILABLE — that is the loop this fix stops")
 	})
 
-	// REGRESSION (EN-1557, flemzord's blocker): an inline script that reads a
-	// balance SUCCESSFULLY and only THEN hits an unsupported asset-scaling source
-	// must never be forwarded as PRELOAD_UNAVAILABLE. Resolution binds the
-	// balance() origin (a successful read → MutableReadAttempted=true) before
-	// walking the scaling statement, so the provenance flag alone would
-	// misclassify this as a preparation gap — an unbounded loop, since no state
-	// change can make a scaling source succeed. Scaling is a freezable
-	// validation failure, classified before the provenance branch. Without a
-	// key admission returns it. Under a key the read makes reaching it depend
-	// on state, so the FSM re-plans the order and returns it.
-	t.Run("inline read-then-scaling never forwards as PRELOAD_UNAVAILABLE", func(t *testing.T) {
+	// Compilation rejects inline scaling before the VM can evaluate the balance
+	// origin, including when the request carries an idempotency key.
+	t.Run("inline scaling fails before reading balance", func(t *testing.T) {
 		t.Parallel()
 
 		const script = `
@@ -143,16 +135,14 @@ send $amt (
 
 		var businessErr *domain.BusinessError
 		require.ErrorAs(t, err, &businessErr,
-			"a deterministic scaling failure after a successful read must surface a terminal business error")
+			"unsupported inline scaling must surface a terminal business error")
 		require.ErrorIs(t, err, domain.ErrNumscriptScalingUnsupported,
-			"the surfaced cause is the freezable scaling sentinel, not a retryable discovery error")
-		require.NotEqual(t, raftcmdpb.PreparationReadJournal_PRELOAD_UNAVAILABLE, order.GetTechnical().GetPreparationReadJournal().GetOutcome(),
-			"a read preceded the failure, but scaling is deterministic — it must NOT forward as PRELOAD_UNAVAILABLE (the loop this fix stops)")
+			"the surfaced cause identifies unsupported scaling")
+		require.Nil(t, order.GetTechnical().GetPreparationReadJournal())
 
 		keyed := scriptOrder(testLedgerName, script)
-		require.NoError(t, runResolveProvenance(t, admission, []*raftcmdpb.Order{keyed}, true),
-			"under a key the FSM decides a failure reached through a state read")
-		require.Equal(t, raftcmdpb.PreparationReadJournal_REPLAN, keyed.GetTechnical().GetPreparationReadJournal().GetOutcome())
+		require.ErrorIs(t, runResolveProvenance(t, admission, []*raftcmdpb.Order{keyed}, true), domain.ErrNumscriptScalingUnsupported)
+		require.Nil(t, keyed.GetTechnical().GetPreparationReadJournal())
 	})
 
 	// Contrast with the regression: a library reference with the SAME no-read

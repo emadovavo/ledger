@@ -109,7 +109,7 @@ func TestCompilerCapacityFailureShowsTheExceededBound(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := compileFromText(NewNumscriptCache(1), tc.script, nil)
+			_, err := CompileFromText(NewNumscriptCache(1), tc.script, nil)
 			require.NotNil(t, err)
 			require.Equal(t, domain.ErrReasonNumscriptCompileError, err.Reason())
 			require.Equal(t, domain.KindValidation, err.Kind())

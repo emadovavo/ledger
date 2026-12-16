@@ -37,7 +37,7 @@ func TestPreparationExecutionJournal_MatchingCallHitsRealCoverageGate(t *testing
 		numscript.NewNumscriptCache(16), journalGateScript, nil, "test", journalGateSource{}, false, journal,
 	)
 	require.NoError(t, err)
-	require.Len(t, journal.Reads(), 4)
+	require.Len(t, journal.Reads(), 2)
 	missing := domain.NewVolumeKey("test", "treasury", "USD/2", "")
 	assertNumscriptReadHitsCoverageGate(t, journalGateScript, "treasury", "volumes", missing.Bytes(), &raftcmdpb.OrderTechnical{
 		PreparationReadJournal: &raftcmdpb.PreparationReadJournal{
@@ -46,7 +46,7 @@ func TestPreparationExecutionJournal_MatchingCallHitsRealCoverageGate(t *testing
 	})
 }
 
-func TestPreparationExecutionJournal_EarlierEffectUsesCoverageGateBeforeLaterStaleEffect(t *testing.T) {
+func TestPreparationExecutionJournal_UncoveredVolumeHitsGateWithUnchangedInputs(t *testing.T) {
 	t.Parallel()
 
 	const script = `
@@ -60,14 +60,14 @@ send [USD/2 1] (source = @world destination = $dest)
 	)
 	require.NoError(t, err)
 	missing := domain.NewVolumeKey("test", "first", "USD/2", "")
-	assertNumscriptReadHitsCoverageGate(t, script, "reserve", "volumes", missing.Bytes(), &raftcmdpb.OrderTechnical{
+	assertNumscriptReadHitsCoverageGate(t, script, "treasury", "volumes", missing.Bytes(), &raftcmdpb.OrderTechnical{
 		PreparationReadJournal: &raftcmdpb.PreparationReadJournal{
 			Reads: journal.Reads(), Outcome: raftcmdpb.PreparationReadJournal_EXECUTION_READY,
 		},
 	})
 }
 
-func TestPreparationExecutionJournal_EarlierMetadataEffectUsesCoverageGateBeforeLaterStaleEffect(t *testing.T) {
+func TestPreparationExecutionJournal_UncoveredMetadataHitsGateWithUnchangedInputs(t *testing.T) {
 	t.Parallel()
 
 	const script = `
@@ -82,7 +82,7 @@ set_account_meta($dest, "note", "second")
 	)
 	require.NoError(t, err)
 	missing := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: "test", Account: "first"}, Key: "note"}
-	assertNumscriptReadHitsCoverageGate(t, script, "reserve", "account_metadata", missing.Bytes(), &raftcmdpb.OrderTechnical{
+	assertNumscriptReadHitsCoverageGate(t, script, "treasury", "account_metadata", missing.Bytes(), &raftcmdpb.OrderTechnical{
 		PreparationReadJournal: &raftcmdpb.PreparationReadJournal{
 			Reads: journal.Reads(), Outcome: raftcmdpb.PreparationReadJournal_EXECUTION_READY,
 		},

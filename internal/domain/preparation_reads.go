@@ -21,8 +21,6 @@ const (
 	PreparationReadNumscriptVersion
 	PreparationReadNumscriptContent
 	PreparationReadRevertTarget
-	PreparationExecutionVolume
-	PreparationExecutionMetadata
 )
 
 const (
@@ -73,11 +71,6 @@ func (j *PreparationReadJournal) Reads() [][]byte {
 	return j.reads
 }
 
-// StartExecution keeps the library selector as a prefix and starts the VM trace.
-func (j *PreparationReadJournal) StartExecution() {
-	j.executionStart = j.next
-}
-
 // VerifyExecution allows current VM inputs after strict selector verification.
 // A changed input matters if execution subsequently diverges from the trace.
 func (j *PreparationReadJournal) VerifyExecution(isCovered func(PreparationReadKind, PreparationReadKey) bool) {
@@ -86,22 +79,16 @@ func (j *PreparationReadJournal) VerifyExecution(isCovered func(PreparationReadK
 	j.executionStart = j.next
 }
 
-func (j *PreparationReadJournal) HasExecutionReads() bool {
-	return j.next > j.executionStart
+// ExecutionInputChanged reports whether the VM observed a different value
+// from admission. It may now produce effects outside the original coverage.
+func (j *PreparationReadJournal) ExecutionInputChanged() bool {
+	return j != nil && j.inputChanged
 }
 
-// TraceExecutionEffect checks or records an output access after the VM has
-// observed mutable state. Static outputs use the ordinary coverage gate.
-func (j *PreparationReadJournal) TraceExecutionEffect(kind PreparationReadKind, key PreparationReadKey) Describable {
-	if j == nil || !j.HasExecutionReads() {
-		return nil
-	}
-	entry, err := j.Begin(kind, key)
-	if err != nil {
-		return err
-	}
-
-	return entry.Observe("", false)
+// HasExecutionReads distinguishes an observed VM trace from a static script
+// or a trace containing only its library selector.
+func (j *PreparationReadJournal) HasExecutionReads() bool {
+	return j != nil && j.next > j.executionStart
 }
 
 type PreparationRead struct {
@@ -192,7 +179,7 @@ func (r PreparationRead) Observe(value string, present bool) Describable {
 			return ErrStaleInputsResolution
 		}
 		if r.kind != PreparationReadBalance && r.kind != PreparationReadMetadata {
-			return j.invalid("invalid effect observation")
+			return j.invalid("unexpected execution read kind")
 		}
 		j.inputChanged = true
 	}

@@ -580,7 +580,7 @@ send [USD 1] (
 	destination = @b
 )`
 
-// A create the FSM can skip on its reference is never refused for its script.
+// A keyed create the FSM can skip on its reference forwards its planning failure.
 // Admission plans it whatever it predicts and hands a planning failure to the
 // FSM, which skips the order or re-plans it to the same failure.
 func TestScript_SkippableReferenceLeavesPlanningFailureToFSM(t *testing.T) {
@@ -616,7 +616,7 @@ func TestScript_SkippableReferenceLeavesPlanningFailureToFSM(t *testing.T) {
 	require.Equal(t, domain.ErrReasonLedgerDeleted, deleted.State.Apply(skipped).Reason)
 
 	// The reference is free: the FSM refuses with admission's reason.
-	fresh := bulkOf(unplannable("fresh", true))
+	fresh := Bulk{Requests: []*servicepb.Request{unplannable("fresh", true)}, IdempotencyKey: "fresh"}
 	verdict = live.Admit(fresh)
 	require.Empty(t, verdict.reason)
 	require.Contains(t, verdict.replanned, 0)
@@ -743,7 +743,7 @@ func TestScript_ReplannedCompileFailureIsIndependentOfBalanceChange(t *testing.T
 
 	live, _ := scriptFixtures(t)
 
-	bulk := bulkOf(withReference(scriptReq("L", unplannableAfterReadScript, nil, false), "fresh", true))
+	bulk := Bulk{Requests: []*servicepb.Request{withReference(scriptReq("L", unplannableAfterReadScript, nil, false), "fresh", true)}, IdempotencyKey: "scaling"}
 	verdict := live.Admit(bulk)
 	require.Empty(t, verdict.reason)
 	require.Contains(t, verdict.replanned, 0)
@@ -755,22 +755,12 @@ func TestScript_ReplannedCompileFailureIsIndependentOfBalanceChange(t *testing.T
 	require.Equal(t, domain.ErrNumscriptScalingUnsupported.Reason(), funded.State.Apply(bulk).Reason)
 }
 
-// A script that reaches its planning failure through a balance or metadata
-// value is never refused at admission: with another value the batch can have
-// frozen another order's refusal under the key. The FSM re-plans it to the
-// same failure. Under force no balance is read, so admission refuses.
-func TestScript_FailureAfterStateReadIsLeftToFSM(t *testing.T) {
+// Inline scaling fails at admission before the balance origin is evaluated.
+func TestScript_InlineScalingRejectedBeforeStateRead(t *testing.T) {
 	t.Parallel()
 
 	live, _ := scriptFixtures(t)
-	scaling := domain.ErrNumscriptScalingUnsupported.Reason()
-
-	bulk := bulkOf(scriptReq("L", unplannableAfterReadScript, nil, false))
-	verdict := live.Admit(bulk)
-	require.Empty(t, verdict.reason)
-	require.Empty(t, verdict.forwarded)
-	require.Contains(t, verdict.replanned, 0)
-	require.Equal(t, scaling, live.ApplyAdmitted(bulk, verdict).Reason)
-
-	require.Equal(t, Admission{reason: scaling}, live.Admit(bulkOf(scriptReq("L", unplannableAfterReadScript, nil, true))))
+	want := Admission{reason: domain.ErrNumscriptScalingUnsupported.Reason()}
+	require.Equal(t, want, live.Admit(bulkOf(scriptReq("L", unplannableAfterReadScript, nil, false))))
+	require.Equal(t, want, live.Admit(bulkOf(scriptReq("L", unplannableAfterReadScript, nil, true))))
 }

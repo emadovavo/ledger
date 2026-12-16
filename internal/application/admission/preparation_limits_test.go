@@ -2,6 +2,7 @@ package admission
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -85,11 +86,9 @@ func TestPreparationReadLimitPreservesTransactionPrologue(t *testing.T) {
 
 	h := newMetadataReplayHarness(t)
 	ctx := attributedTestContext(t.Context())
-	// One observed metadata value activates effect journaling. Each send
-	// contributes two accesses to the same pair of volumes.
-	source := `vars { monetary $observed = balance(@alice, USD/2) }` + "\n" +
-		strings.Repeat("send [USD/2 1] (source = @world destination = @merchant)\n", 1<<13)
-	payload := &servicepb.CreateTransactionPayload{Script: &commonpb.Script{Plain: source}}
+	_, err := h.admission.Admit(ctx, stateReadSetDestination())
+	require.NoError(t, err)
+	payload := preparationReadLimitScript()
 
 	fresh := numscriptReplayBatch("fresh", skipReplayCreate("unclaimed", false, payload.CloneVT()))
 	audit := h.machine.State.NextAuditSequenceID
@@ -105,7 +104,7 @@ func TestPreparationReadLimitPreservesTransactionPrologue(t *testing.T) {
 		require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
 	}
 
-	_, err := h.admission.Admit(ctx, numscriptReplayBatch("", skipReplayCreate("claimed", false, skipReplayPosting("world", "alice"))))
+	_, err = h.admission.Admit(ctx, numscriptReplayBatch("", skipReplayCreate("claimed", false, skipReplayPosting("world", "alice"))))
 	require.NoError(t, err)
 	_, err = h.admission.Admit(ctx, numscriptReplayBatch("conflict", skipReplayCreate("claimed", false, payload.CloneVT())))
 	var conflict *domain.ErrTransactionReferenceConflict
@@ -122,12 +121,92 @@ func TestPreparationReadLimitPreservesTransactionPrologue(t *testing.T) {
 
 	// A concurrently deleted ledger reaches its ordinary prologue before the
 	// transmitted budget failure. Admission has already prepared the script.
-	_, err = h.admission.Admit(ctx, numscriptReplayBatch("", &servicepb.Request{
+	deleteLedger := numscriptReplayBatch("", &servicepb.Request{
 		Type: &servicepb.Request_DeleteLedger{DeleteLedger: &servicepb.DeleteLedgerRequest{Name: numscriptReplayLedger}},
-	}))
-	require.NoError(t, err)
-	_, err = h.admission.Admit(ctx, numscriptReplayBatch("deleted", skipReplayCreate("deleted", false, payload)))
-	var deleted *domain.ErrLedgerDeleted
-	require.ErrorAs(t, err, &deleted)
+	})
+	h.pendingApplies = make(chan func(), 2)
+	deletedDone := make(chan error, 1)
+	go func() {
+		_, err := h.admission.Admit(ctx, deleteLedger)
+		deletedDone <- err
+	}()
+	applyDelete := nextPendingApply(t, h, deletedDone)
+	createDone := make(chan error, 1)
+	go func() {
+		_, err := h.admission.Admit(ctx, numscriptReplayBatch("deleted", skipReplayCreate("deleted", false, payload)))
+		createDone <- err
+	}()
+	applyCreate := nextPendingApply(t, h, createDone)
 	require.Equal(t, raftcmdpb.PreparationReadJournal_READ_LIMIT_EXCEEDED, lastProposedOrder(t, h).GetTechnical().GetPreparationReadJournal().GetOutcome())
+	applyDelete()
+	require.NoError(t, <-deletedDone)
+	applyCreate()
+	var deleted *domain.ErrLedgerDeleted
+	require.ErrorAs(t, <-createDone, &deleted)
+}
+
+func preparationReadLimitScript() *servicepb.CreateTransactionPayload {
+	// Each variable origin performs a metadata lookup, even though all
+	// variables share one coverage key. The VM coalesces balance lookups.
+	var source strings.Builder
+	source.WriteString("vars {\n")
+	for i := range (16 << 10) + 1 {
+		fmt.Fprintf(&source, "  account $observed%d = meta(@cfg, \"dest\")\n", i)
+	}
+	source.WriteString("}\nsend [USD/2 1] (source = @world destination = @merchant)\n")
+
+	return &servicepb.CreateTransactionPayload{Script: &commonpb.Script{Plain: source.String()}}
+}
+
+func TestPreparationReadLimitCannotHideBatchCompileFailure(t *testing.T) {
+	t.Parallel()
+
+	const invalid = "send $undeclared (source = @world destination = @alice)"
+	for _, tc := range []struct {
+		name  string
+		order *servicepb.Request
+	}{
+		{name: "inline", order: stateReadInline(invalid)},
+		{name: "library save", order: numscriptReplaySaveContent("invalid", "1.0.0", invalid)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newMetadataReplayHarness(t)
+			ctx := attributedTestContext(t.Context())
+			_, err := h.admission.Admit(ctx, stateReadSetDestination())
+			require.NoError(t, err)
+			_, err = h.admission.Admit(ctx, numscriptReplayBatch("", skipReplayCreate("claimed", false, skipReplayPosting("world", "alice"))))
+			require.NoError(t, err)
+
+			request := numscriptReplayBatch("malformed", skipReplayCreate("claimed", false, preparationReadLimitScript()), tc.order)
+			requireCompileFailure := func() {
+				t.Helper()
+				proposals, audit := len(h.proposals), h.machine.State.NextAuditSequenceID
+				_, err := h.admission.Admit(ctx, request)
+				var failure *domain.ErrNumscriptCompile
+				require.ErrorAs(t, err, &failure)
+				require.Equal(t, "NUMSCRIPT_COMPILE_UNBOUND_VARIABLE", domain.FailureFactsOf(failure).Code)
+				require.Len(t, h.proposals, proposals)
+				require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
+			}
+
+			requireCompileFailure()
+			deleteDest := &servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{
+				Ledger: numscriptReplayLedger,
+				Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_DeleteMetadata{DeleteMetadata: &commonpb.DeleteMetadataCommand{
+					Target: &commonpb.Target{Target: &commonpb.Target_Account{Account: &commonpb.TargetAccount{Addr: "cfg"}}},
+					Key:    "dest",
+				}}},
+			}}}
+			_, err = h.admission.Admit(ctx, numscriptReplayBatch("", deleteDest))
+			require.NoError(t, err)
+			requireCompileFailure()
+
+			corrected := numscriptReplayBatch("malformed", skipReplayCreate("unclaimed", false, skipReplayPosting("world", "alice")))
+			result, err := h.admission.Admit(ctx, corrected)
+			require.NoError(t, err)
+			require.False(t, result.Replayed)
+		})
+	}
 }

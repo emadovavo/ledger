@@ -60,6 +60,14 @@ unmarked proposal. A malformed journal presented under that key must be
 irrelevant. Under a free key it must reject the order without audit or a
 retained failure when processing reaches the mismatched read.
 
+Static Numscript validation runs over the whole batch before state-dependent
+script preparation. Test an earlier order that exceeds the read limit when
+metadata is present and fails its first read after that metadata is deleted.
+In both states, a later malformed inline script or a library source that
+fails compilation must be refused before proposal, with no audit and a key
+that a corrected request can reuse. A keyed inline order that can skip on
+a transaction reference remains subject to the FSM's earlier verdicts.
+
 ## Prepared-query ID target changes (EN-2601)
 
 New prepared-query updates carry their target explicitly. A retry of the same
@@ -269,6 +277,23 @@ retained-outcome lookup or policy decision. The
 [audit table](../architecture/subsystems/admission/admission-terminal-verdicts-audit.md)
 is the baseline evidence. Keep its classes and fix directions current when a
 pre-propose rejection is added, removed or reordered.
+
+For unsupported inline scaling, compiler capacity limits, and missing or
+invalid input variables, exercise keyed batches with a failing first order
+and a second order whose script would bind a variable from metadata. Run each
+with the metadata absent and present. Expect the validation refusal before
+proposal in both cases, with no audit
+entry. A corrected payload can use the same key. Exercise transaction-reference
+skips and library scripts separately. For an unkeyed inline compile
+failure, exercise an absent reference, a pending reference creation, and a
+committed reference. Expect the same admission refusal and no proposal.
+
+For a library save, submit valid syntax containing a denied feature under a
+key and a version greater than the current `latest`. Check that admission
+rejects it before proposal and leaves the audit and `latest` intact. Then save
+corrected source with the same version and key and verify success. Keep the
+separate test of an earlier syntax-invalid save and a later reference in the
+same batch so the FSM still owns the syntax verdict.
 
 Evidence for a non-qualifying row is a keyed commit, a change to the state that
 decides the row, and a byte-identical retry through real admission and the FSM

@@ -282,24 +282,57 @@ func TestAdmitSkippableCompileFailureIsIndependentOfBalanceChange(t *testing.T) 
 	require.Equal(t, audit+1, h.machine.State.NextAuditSequenceID)
 }
 
-// TestAdmitSkippableScriptWithoutKey pins the unkeyed behavior: a predicted
-// skip is forwarded and skipped whatever its script, while an order admission
-// does not predict to skip keeps the fail-fast refusal.
+// A reference conflict does not bypass an unkeyed inline compilation error.
 func TestAdmitSkippableScriptWithoutKey(t *testing.T) {
 	t.Parallel()
+
 	h := newMetadataReplayHarness(t)
-	ctx := attributedTestContext(context.Background())
-	_, err := h.admission.Admit(ctx, numscriptReplayBatch("", skipReplayCreate("r1", false, skipReplayPosting("world", "alice"))))
-	require.NoError(t, err)
+	ctx := attributedTestContext(t.Context())
+	reserve := numscriptReplayBatch("", skipReplayCreate("r1", false, skipReplayPosting("world", "alice")))
+	request := numscriptReplayBatch("", skipReplayCreate("r1", true, skipReplayUnplannable()))
+	assertCompileError := func(err error) {
+		var compileErr *domain.ErrNumscriptCompile
+		require.ErrorAs(t, err, &compileErr)
+		require.Equal(t, "m", compileErr.Details.GetNumscriptCompileInvalidVariableValue().GetName())
+	}
+	assertRefused := func() {
+		proposed, audit := len(h.proposals), h.machine.State.NextAuditSequenceID
+		_, err := h.admission.Admit(ctx, request)
+		assertCompileError(err)
+		require.Len(t, h.proposals, proposed)
+		require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
+	}
 
-	skipped, err := h.admission.Admit(ctx, numscriptReplayBatch("", skipReplayCreate("r1", true, skipReplayUnplannable())))
-	require.NoError(t, err)
-	require.Len(t, skipped.Logs, 1)
+	assertRefused()
 
-	proposed := len(h.proposals)
-	_, err = h.admission.Admit(ctx, numscriptReplayBatch("", skipReplayCreate("fresh-reference", true, skipReplayUnplannable())))
-	require.Error(t, err)
-	require.Len(t, h.proposals, proposed, "no key and no predicted skip: refused before proposing")
+	h.pendingApplies = make(chan func(), 1)
+	done := make(chan error, 1)
+	go func() {
+		_, err := h.admission.Admit(ctx, reserve)
+		done <- err
+	}()
+	apply := nextPendingApply(t, h, done)
+	proposed, audit := len(h.proposals), h.machine.State.NextAuditSequenceID
+	refused := make(chan error, 1)
+	go func() {
+		_, err := h.admission.Admit(ctx, request)
+		refused <- err
+	}()
+	select {
+	case err := <-refused:
+		assertCompileError(err)
+	case unexpected := <-h.pendingApplies:
+		apply()
+		unexpected()
+		require.FailNow(t, "the inline compile failure entered Raft while its reference was in flight")
+	}
+	require.Len(t, h.proposals, proposed)
+	require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
+	apply()
+	require.NoError(t, <-done)
+	h.pendingApplies = nil
+
+	assertRefused()
 }
 
 // TestAdmitPlannedSkippedScriptLeavesNoTrace pins skip parity for a predicted

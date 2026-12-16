@@ -1,6 +1,7 @@
 package admission
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -9,6 +10,7 @@ import (
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/raftcmdpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
+	"github.com/formancehq/ledger/v3/internal/storage/dal"
 )
 
 func TestPreparationReadJournalApply(t *testing.T) {
@@ -107,9 +109,9 @@ send [USD/2 50] (source = @world destination = $dest)`
 			require.Empty(t, proposal.GetRequiredCapabilities())
 			technical := proposal.GetBatch().GetOrders()[0].GetTechnical()
 			reads := technical.GetPreparationReadJournal().GetReads()
-			expectedReads := 8 // selector, VM reads, and both postings' volume keys
+			expectedReads := 4 // selector and VM reads
 			if changedInput == "posting destination" {
-				expectedReads = 5 // selector, metadata read, and one posting's volume keys
+				expectedReads = 3 // selector and metadata read
 			}
 			require.Len(t, reads, expectedReads)
 
@@ -259,37 +261,170 @@ send $amount (source = @world destination = @merchant)`
 	}
 }
 
-func TestPreparationExecutionJournalRejectsScopeOnlyWhenUsed(t *testing.T) {
+func TestPreparationReadBudgetCountsReadsInsteadOfRepeatedPostings(t *testing.T) {
 	t.Parallel()
 
-	const script = `#![feature("experimental-oneof", "experimental-scoped-function", "experimental-mid-script-function-call")]
+	h := newMetadataReplayHarness(t)
+	ctx := attributedTestContext(t.Context())
+	_, err := h.admission.Admit(ctx, stateReadSetDestination())
+	require.NoError(t, err)
+	const sends = 8192
+	script := stateReadDestination + strings.Repeat("send [USD/2 1] (source = @world destination = $dest)\n", sends)
+	result, err := h.admission.Admit(ctx, numscriptReplayBatch("repeated-postings", stateReadInline(script)))
+	require.NoError(t, err)
+	require.Len(t, result.Logs, 1)
+	tx := result.Logs[0].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction()
+	require.Len(t, tx.GetPostings(), sends)
+	require.Equal(t, "alice", tx.GetPostings()[sends-1].GetDestination())
+	proposal := h.proposals[len(h.proposals)-1]
+	journal := proposal.GetBatch().GetOrders()[0].GetTechnical().GetPreparationReadJournal()
+	require.Equal(t, raftcmdpb.PreparationReadJournal_EXECUTION_READY, journal.GetOutcome())
+	require.Len(t, journal.GetReads(), 1)
+	var volumes int
+	for _, attribute := range proposal.GetExecutionPlan().GetAttributes() {
+		if attribute.GetAttrCode() == uint32(dal.SubAttrVolume) {
+			volumes++
+		}
+	}
+	require.Equal(t, 2, volumes)
+}
+
+func TestPreparationReadJournalRetriesUncoveredOneofFallback(t *testing.T) {
+	t.Parallel()
+
+	const oneofScript = `send [USD/2 50] (
+  source = oneof {
+    @alice
+    @reserve
+  }
+  destination = @merchant
+)`
+
+	for _, tc := range []struct {
+		name        string
+		reserveRead string
+	}{
+		{name: "covered fallback", reserveRead: "vars { monetary $covered = balance(@reserve, USD/2) }\n"},
+		{name: "uncovered fallback"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newMetadataReplayHarness(t)
+			ctx := attributedTestContext(t.Context())
+			fund := numscriptReplayBatch("",
+				skipReplayCreate("", false, skipReplayPosting("world", "alice")),
+				skipReplayCreate("", false, skipReplayPosting("world", "reserve")),
+			)
+			_, err := h.admission.Admit(ctx, fund)
+			require.NoError(t, err)
+
+			type admissionResult struct {
+				result *domain.ApplyResult
+				err    error
+			}
+			h.pendingApplies = make(chan func(), 2)
+			queue := func(req *servicepb.ApplyRequest) (<-chan admissionResult, func()) {
+				done := make(chan admissionResult, 1)
+				go func() {
+					result, err := h.admission.Admit(ctx, req)
+					done <- admissionResult{result: result, err: err}
+				}()
+
+				return done, nextPendingApply(t, h, done)
+			}
+
+			// Prepare both proposals before applying the debit. Admission still
+			// sees Alice funded, but the committed debit makes the VM use reserve.
+			drain := numscriptReplayBatch("", skipReplayCreate("", false, skipReplayPosting("alice", "other")))
+			drainDone, applyDrain := queue(drain)
+			request := numscriptReplayBatch("fallback", stateReadInline("#![feature(\"experimental-oneof\")]\n"+tc.reserveRead+oneofScript))
+			done, applyScript := queue(request)
+			applyDrain()
+			require.NoError(t, (<-drainDone).err)
+			audit, sequence := h.machine.State.NextAuditSequenceID, h.machine.State.NextSequenceID
+			applyScript()
+			first := <-done
+			h.pendingApplies = nil
+
+			proposals := len(h.proposals)
+			if tc.reserveRead == "" {
+				require.ErrorIs(t, first.err, domain.ErrStaleInputsResolution)
+				require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
+				require.Equal(t, sequence, h.machine.State.NextSequenceID)
+				first.result, first.err = h.admission.Admit(ctx, request)
+				require.Len(t, h.proposals, proposals+1)
+			}
+			require.NoError(t, first.err)
+			require.False(t, first.result.Replayed)
+			require.Len(t, first.result.Logs, 1)
+			postings := first.result.Logs[0].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().GetPostings()
+			require.Len(t, postings, 1)
+			require.Equal(t, "reserve", postings[0].GetSource())
+			require.Equal(t, "merchant", postings[0].GetDestination())
+			require.Equal(t, uint64(50), postings[0].GetAmount().ToBigInt().Uint64())
+			require.Equal(t, audit+1, h.machine.State.NextAuditSequenceID)
+			require.Equal(t, sequence+1, h.machine.State.NextSequenceID)
+
+			replay, err := h.admission.Admit(ctx, request)
+			require.NoError(t, err)
+			require.True(t, replay.Replayed)
+			require.Equal(t, audit+1, h.machine.State.NextAuditSequenceID)
+			require.Equal(t, sequence+1, h.machine.State.NextSequenceID)
+		})
+	}
+}
+
+func TestAdmitRejectsUnsupportedFeaturesInInlineAndSavedScripts(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		script string
+		want   domain.Describable
+	}{
+		"unused scoped fallback": {
+			script: `#![feature("experimental-oneof", "experimental-scoped-function", "experimental-mid-script-function-call")]
 send [USD/2 50] (
   source = oneof {
     @alice
     scoped(@reserve, "escrow")
   }
   destination = @merchant
-)`
-	h := newMetadataReplayHarness(t)
-	ctx := attributedTestContext(t.Context())
-	request := &servicepb.Request{Type: &servicepb.Request_Apply{Apply: &servicepb.LedgerApplyRequest{
-		Ledger: "metadata-replay",
-		Action: &servicepb.LedgerAction{Data: &servicepb.LedgerAction_CreateTransaction{
-			CreateTransaction: &servicepb.CreateTransactionPayload{Script: &commonpb.Script{Plain: script}},
-		}},
-	}}}
-	_, err := h.admission.Admit(ctx, metadataReplayRequest("", "deposit"))
-	require.NoError(t, err)
-	for range 2 {
-		res, err := h.admission.Admit(ctx, servicepb.UnsignedApplyRequest("", request))
-		require.NoError(t, err)
-		postings := res.Logs[0].GetPayload().GetApply().GetLog().GetData().GetCreatedTransaction().GetTransaction().GetPostings()
-		require.Len(t, postings, 1)
-		require.Equal(t, "alice", postings[0].GetSource())
+)`,
+			want: domain.ErrScopedBalanceUnsupported,
+		},
+		"scaling": {
+			script: `#![feature("experimental-asset-scaling")]
+send [USD/2 50] (source = @alice with scaling through @pool destination = @merchant)`,
+			want: domain.ErrNumscriptScalingUnsupported,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newMetadataReplayHarness(t)
+			ctx := attributedTestContext(t.Context())
+			_, err := h.admission.Admit(ctx, metadataReplayRequest("", "deposit"))
+			require.NoError(t, err)
+			_, err = h.admission.Admit(ctx, numscriptReplayBatch("", numscriptReplaySave("payment", "1.0.0")))
+			require.NoError(t, err)
+
+			proposals, audit := len(h.proposals), h.machine.State.NextAuditSequenceID
+			inline := stateReadInline(tc.script)
+			_, err = h.admission.Admit(ctx, numscriptReplayBatch("inline", inline))
+			require.ErrorIs(t, err, tc.want)
+			save := numscriptReplaySaveContent("payment", "2.0.0", tc.script)
+			_, err = h.admission.Admit(ctx, numscriptReplayBatch("save", save))
+			require.ErrorIs(t, err, tc.want)
+			require.Len(t, h.proposals, proposals)
+			require.Equal(t, audit, h.machine.State.NextAuditSequenceID)
+
+			_, err = h.admission.Admit(ctx, numscriptReplayBatch("", numscriptReplayReference("payment", "latest")))
+			require.NoError(t, err, "the rejected save must not advance latest")
+			_, err = h.admission.Admit(ctx, numscriptReplayBatch("save", numscriptReplaySave("payment", "2.0.0")))
+			require.NoError(t, err, "a corrected save can reuse the key and version")
+		})
 	}
-	_, err = h.admission.Admit(ctx, servicepb.UnsignedApplyRequest("", request))
-	require.ErrorIs(t, err, domain.ErrScopedBalanceUnsupported)
 }
+
 func TestPreparationReadJournalPreservesDeferredReferenceVerdicts(t *testing.T) {
 	t.Parallel()
 

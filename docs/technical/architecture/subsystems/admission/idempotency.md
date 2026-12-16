@@ -203,17 +203,17 @@ script, so a skipped order commits whatever its script is. The reference
 registry is mutable replicated state: deleting a ledger purges it. A keyed
 retry of a batch that committed through such a skip must still return its
 retained outcome, so admission does not refuse the script of a keyed order the
-FSM can skip, nor of an order it predicts to skip. The FSM decides between the
-skip and the script's failure.
+FSM can skip. The FSM decides between the skip and the script's failure.
+An unkeyed inline script that fails to parse, compile, or bind its arguments
+is refused at admission even if admission predicts a skip.
 
 Admission plans the script of every such order, whether or not it predicts the
 skip. An order predicted to skip adds nothing to the batch effects that later
-orders resolve against, but it carries its script coverage and input
-a preparation journal like any other planned order.
+orders resolve against, but it carries its script coverage and preparation journal when forwarded.
 
 When planning fails, admission forwards the order instead of refusing it:
 
-- for an order it predicts to skip, on any planning failure, keyed or not;
+- for a predicted skip, except an unkeyed inline parse, compile, or argument-binding failure;
 - for a keyed order it does not predict to skip, on a failure it would
   otherwise refuse. A state-dependent failure keeps the
   [`PRELOAD_UNAVAILABLE` path](#numscript-dependency-resolution-failures).
@@ -262,41 +262,30 @@ relies on the RC.6 to RC.7 stopped upgrade; see
 
 ## Numscript Dependency-Resolution Failures
 
-Idempotency keys also govern a narrower, forward-vs-terminate decision admission has to make while *preparing* a `CreateTransaction` order that references a Numscript script. Before a script's order can be proposed, admission statically discovers the accounts, assets, and metadata it depends on (`DiscoverNumscriptDependencies`, `internal/domain/processing/numscript/discover.go` — see [Numscript Library](../scripting/numscript-library.md)) so the FSM never has to touch Pebble to resolve them. When that discovery fails, admission must decide whether the failure is **deterministic** — the script could never have succeeded, no matter how many times it is retried — or **state-dependent** — current state caused it, and a different (or later) state might not. `Admission.classifyResolutionFailure` (`internal/application/admission/admission.go`) makes this call from two signals Ledger already owns; it never inspects error strings or Numscript internals. The error's kind refines one case: `convertNumscriptError` maps the library's public resolver error types to `ErrNumscriptExecution` (`NUMSCRIPT_EXECUTION_ERROR`, `KindPrecondition`) when the script, its vars, or the state it read caused the failure.
+Admission compiles the script and simulates its VM execution to prepare
+coverage for the FSM. It uses the script origin and the cause of a planning
+failure to choose whether to forward the order.
 
-### The two signals
+- A missing or invalid `meta()` value after a mutable read is a preparation
+  failure. A storage read error can also leave preparation incomplete. Under
+  a key, admission can forward a retryable `PRELOAD_UNAVAILABLE` so the FSM
+  can first replay a retained outcome or apply an eligible reference skip.
+  A predicted skip can also take a preparation failure to the FSM without a
+  key.
+- Ordinary VM business failures during simulation can change before apply.
+  Admission proposes the covered order. The FSM uses current inputs and can
+  audit and retain the resulting business refusal. A read of a negative
+  balance as a `monetary` value follows this path.
+- An unkeyed inline parse, compile, or argument-binding failure is returned
+  before proposal, including when admission predicts a reference skip.
+  Under a key, deferred planning preserves the retained outcome and eligible
+  reference skip for a library reference or a skippable order.
+- A recovered Numscript panic or canceled host context stays an admission
+  failure.
 
-1. **Where the script comes from.** An inline script is part of the request: a retry carries the same text, so a failure no state read caused repeats on every attempt. A library reference, exact or `latest`, names stored state. An exact version's content never changes once saved, but the version can be missing on one attempt and present on the next, and `latest` can move to a newer version. A keyed attempt made while the version was missing froze `NUMSCRIPT_NOT_FOUND`, so a later failure of the same request must reach the FSM dedup gate.
-2. **Read-attempt provenance.** The preparation value source records whether resolution attempted any mutable balance or metadata lookup before failing — **including a lookup that itself returned an error**. This is carried out of `DiscoverNumscriptDependencies` through the typed `DependencyResolutionError` (`internal/domain/processing/numscript/resolution_error.go`).
-
-### Decision flow
-
-```mermaid
-flowchart TD
-    FAIL[Planning fails] --> LOUD{Recovered Numscript panic,<br/>or context canceled /<br/>deadline exceeded?}
-    LOUD -->|Yes| LOUD1[Surface loudly<br/>never forwarded]
-    LOUD -->|No| SKIP{Skip on the transaction<br/>reference predicted?}
-    SKIP -->|Yes| REPLAN["Forward: REPLAN journal<br/>(FSM skips or re-plans)"]
-    SKIP -->|No| KEY{Idempotency<br/>key present?}
-    KEY -->|No| TERM1[Terminate: fail fast]
-    KEY -->|Yes| STATE{Caused by a state read?<br/>precondition or non-freezable failure<br/>after a mutable read,<br/>or non-freezable with no provenance}
-    STATE -->|Yes| FWD["Forward: PRELOAD_UNAVAILABLE<br/>(FSM replays, or PRELOAD_UNAVAILABLE)"]
-    STATE -->|No| WHO{Library reference, or order the FSM<br/>can skip on its transaction reference?}
-    WHO -->|Yes| REPLAN
-    WHO -->|No: inline script| TERM2[Terminate:<br/>surface the real cause]
-```
-
-`classifyResolutionFailure` covers the middle of that flow: it marks a failure a state read caused `PRELOAD_UNAVAILABLE`, and returns every other failure as an error. `resolveScriptsAndEnrichNeeds` then applies the [terminal-verdict criterion](admission-terminal-verdicts.md): the error is admission's answer for an inline script the FSM cannot skip, and is forwarded with a `REPLAN` journal for a library reference or an order the FSM can skip on its transaction reference.
-
-A recovered Numscript panic and context cancellation/deadline are surfaced loudly and never forwarded — they are "should not happen" or host-level conditions (invariant #7), not business outcomes with a frozen replay to preserve.
-
-A freezable rejection (parse error, validation failure, not-found, already-exists, …) no state read caused is never marked `PRELOAD_UNAVAILABLE`: no later state can change it, so a fresh key would loop on `PRELOAD_UNAVAILABLE` (EN-1557). Asset scaling (`… with scaling through …`) is a member of that class worth calling out: resolution rejects it unconditionally, independent of any balance/metadata, yet a `balance()`/`meta()` var origin bound *before* the scaling statement is walked will already have set the read-attempt flag. `convertNumscriptError` therefore maps the one publicly-exposed deterministic sentinel (`numscriptlib.ErrScalingNotSupported`) to the freezable `ErrNumscriptScalingUnsupported` (`KindValidation`), so it is classified before the provenance signal is consulted.
-
-A Numscript execution failure (`NUMSCRIPT_EXECUTION_ERROR`) is freezable but `KindPrecondition`: amounts, portions, accounts and assets can come from `balance()` or `meta()`, so the same script and vars may succeed against other state. Under an idempotency key, one raised after a mutable read is therefore state-dependent and forwarded as `PRELOAD_UNAVAILABLE`. Terminating it would deny the replay of a key whose original attempt succeeded before the state changed (for example a `meta()`-referenced key deleted since). Without a key, or without a mutable read, it is returned as the execution error itself.
-
-A mutable read attempted before failing — even one that itself errored — makes a non-freezable failure state-dependent. A *forced* balance query is not such a read: under force the resolver's store short-circuits to a synthetic max without consulting the value source, so it never sets the read-attempt flag (metadata reads consult real state even under force and still do); this keeps a forced `balance()` origin followed by a deterministic error from being misclassified as state-dependent and forwarded into an indefinite retry loop. When the failure is state-dependent: with an idempotency key, the order is stamped `PreloadUnavailable` on its `OrderTechnical` (the one field invariant #10 permits mutating post-acceptance) and forwarded, so the FSM can replay a frozen outcome if the batch is a retry. If it is not, the FSM fails the order at its position with the retryable, non-frozen `ERROR_REASON_PRELOAD_UNAVAILABLE`, after checking the transaction reference of an order that can skip on it. Without a key there is no frozen outcome to preserve, so admission fails fast instead.
-
-A failure no state read caused is forwarded with a `REPLAN` journal when the script is a library reference under a key. The FSM re-plans it over the keys admission declared and reaches the same failure, which it audits and freezes when it is definitive. For an inline script the FSM cannot skip, admission terminates immediately and surfaces the real Numscript cause.
+For deferred planning, the FSM verifies the recorded observations through the
+covered scope. A matching definitive failure is audited and retained. A
+mismatch or a newly successful preparation requires another admission.
 
 ### Failures reached through a state read
 

@@ -14,6 +14,15 @@ import (
 // diagnostic wording. Unknown compiler defects retain the public reason but
 // are not frozen as audited script rejections.
 func mapCompilerError(err error) domain.Describable {
+	if denied, ok := errors.AsType[numscriptlib.CompilerDeniedFeature](err); ok {
+		switch denied.FlagName {
+		case "experimental-asset-scaling":
+			return domain.ErrNumscriptScalingUnsupported
+		case "experimental-scoped-function":
+			return domain.ErrScopedBalanceUnsupported
+		}
+	}
+
 	result := &domain.ErrNumscriptCompile{Detail: err.Error()}
 	set := func(details *commonpb.FailureDetails) *domain.ErrNumscriptCompile {
 		result.Details = details

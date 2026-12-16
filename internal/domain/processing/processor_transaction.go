@@ -415,21 +415,15 @@ func processMetadataOnly(ledger string, order ledgerExecutionOrder, result *prod
 	return &commonpb.LedgerLogPayload{Payload: &commonpb.LedgerLogPayload_AccountMetadataUpdated{AccountMetadataUpdated: &commonpb.AccountMetadataUpdated{AccountMetadata: accountMetadata}}}, nil
 }
 
-// Stored values are immutable. The indexer resolves the previous value from
-// its reverse map. Check each script effect at its write in canonical order.
+// Check each metadata write in canonical order. The indexer resolves the
+// previous value from its reverse map.
 func writeExecutionAccountMetadata(
 	ledger string,
 	metadata map[string]*commonpb.MetadataMap,
 	script map[string]map[string]*commonpb.MetadataValue,
 	ctx *Context,
 ) domain.Describable {
-	execution := ctx.PreparationOutcome == raftcmdpb.PreparationReadJournal_EXECUTION_READY
-	if !execution || !ctx.PreparationReads.HasExecutionReads() {
-		if execution {
-			if err := ctx.PreparationReads.Complete(); err != nil {
-				return err
-			}
-		}
+	if ctx.PreparationOutcome != raftcmdpb.PreparationReadJournal_EXECUTION_READY || !ctx.PreparationReads.HasExecutionReads() {
 		for account, mm := range metadata {
 			for key, value := range mm.GetValues() {
 				ctx.Scope.AccountMetadata().Put(domain.MetadataKey{
@@ -442,14 +436,14 @@ func writeExecutionAccountMetadata(
 		return nil
 	}
 
+	inputChanged := ctx.PreparationReads.ExecutionInputChanged()
 	for _, account := range slices.Sorted(maps.Keys(metadata)) {
 		values := metadata[account].GetValues()
 		for _, key := range slices.Sorted(maps.Keys(values)) {
 			metaKey := domain.MetadataKey{AccountKey: domain.AccountKey{LedgerName: ledger, Account: account}, Key: key}
-			if _, scripted := script[account][key]; scripted {
-				if err := ctx.PreparationReads.TraceExecutionEffect(domain.PreparationExecutionMetadata, metaKey); err != nil {
-					return err
-				}
+			if _, scripted := script[account][key]; scripted && inputChanged &&
+				!coversScriptOutput(ctx.Scope, dal.SubAttrMetadata, metaKey, metaKey.AccountKey) {
+				return domain.ErrStaleInputsResolution
 			}
 			// Put stages a write. Surface missing coverage here before a
 			// later effect can change the verdict.
@@ -460,7 +454,7 @@ func writeExecutionAccountMetadata(
 		}
 	}
 
-	return ctx.PreparationReads.Complete()
+	return nil
 }
 
 func validateTransactionAccountMetadataAddresses(ledger string, metadata map[string]*commonpb.MetadataMap, ctx *Context) domain.Describable {

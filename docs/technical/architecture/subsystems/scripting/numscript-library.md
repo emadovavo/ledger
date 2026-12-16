@@ -41,7 +41,20 @@ An **executable** `ScriptReference` in a transaction is stricter — `version` i
 
 ### Syntax Validation
 
-Scripts are parsed and validated **at save time**, not at transaction-creation time. This catches syntax errors early. The parser uses the same Numscript interpreter as transaction execution, with all experimental features enabled.
+Admission compiles parsed source before proposing a library save. It binds
+no transaction arguments and reads no balances or metadata. The FSM still
+decides syntax errors. The same compiler policy applies at save, inline
+admission, and execution. Ledger forbids asset scaling and `scoped()`.
+A feature declaration in the script cannot enable them. This check covers
+all branches the compiler lowers, including a fallback that can be selected
+if a balance changes. The compiler omits fallback branches of an uncapped
+`oneof`. A mention of a denied feature in such a branch can pass validation
+and never runs.
+
+A compilation refusal never appends a version or advances `latest`. Clients
+can correct the source and retry with the same version and idempotency key.
+The FSM does not rewrite immutable library entries. See the
+[admission contract](../admission/admission-terminal-verdicts.md#unsupported-numscript-features-and-static-compile-failures).
 
 ### Read-only source analysis
 
@@ -242,23 +255,24 @@ Normal transaction processing (parse, execute, postings...)
 
 ### Execution — script text is the committed input
 
-The Numscript VM is the only execution engine. Dependency resolution uses the
-parsed AST at admission and again in the FSM for the stale-input check. For an
-inline script, the Raft order carries its text and business variables. For a
-library script, it carries the name, version selector, and business variables;
-the FSM resolves the content through the proposal's declared, coverage-gated
-preload. A `latest` selector is checked again during apply and rejects a stale
-proposal. Neither order shape carries VM bytecode or encoded VM variables.
+The Numscript VM is the only execution engine. Admission runs a simulation
+to record the order's reads and cover its predicted writes. The FSM executes
+the compiled script with current values through the declared coverage.
+An inline Raft order carries the script text and business variables. A library
+order carries the name, selector, and business variables. The FSM verifies
+the selector through the covered preload before resolving the content.
+Neither order carries VM bytecode or encoded variables.
 
 Admission parses and compiles the resolved script with its own
 `NumscriptCache`, binds the variables, and executes it on a fresh VM instance
 to validate the request and predict effects for later orders in the same
 atomic batch. The script-dependent compile runs once per parsed cache entry;
 variable binding is per order. A script the VM cannot compile is rejected at
-admission with `NUMSCRIPT_COMPILE_ERROR` (`KindValidation`). A typed compiler
+admission with `NUMSCRIPT_COMPILE_ERROR` (`KindValidation`) when the failure
+is an eligible admission verdict. A typed compiler
 rejection supplies an auditable `ErrNumscriptCompile`; an unclassified compiler
-diagnostic is returned without a committed business verdict. Dependency-resolution errors retain their own reasons,
-and a compiler panic surfaces as `ErrNumscriptRuntime`.
+diagnostic is returned without a committed business verdict. A compiler panic surfaces as
+`ErrNumscriptRuntime`.
 
 At apply, each replica compiles the resolved text and variables with its
 bundled Numscript library (`numscript.SafeExecFromText`). It caches the parsed

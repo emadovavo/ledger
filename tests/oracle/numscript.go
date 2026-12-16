@@ -15,6 +15,7 @@ import (
 	numscript "github.com/formancehq/numscript"
 
 	"github.com/formancehq/ledger/v3/internal/domain"
+	ledgernumscript "github.com/formancehq/ledger/v3/internal/domain/processing/numscript"
 	"github.com/formancehq/ledger/v3/internal/pkg/semver"
 	"github.com/formancehq/ledger/v3/internal/proto/commonpb"
 	"github.com/formancehq/ledger/v3/internal/proto/servicepb"
@@ -174,19 +175,39 @@ func parseScript(text string) *parsedScript {
 	return p
 }
 
-// compile caches the program and binds the order's variables independently.
-func (p *parsedScript) compile(vars map[string]string) (numscript.Vars, numscript.CompiledProgram, error) {
+func (p *parsedScript) compileSource() error {
 	p.compileOnce.Do(func() {
-		p.encoder, p.program, p.compileErr = p.result.Compile()
+		p.encoder, p.program, p.compileErr = ledgernumscript.CompileForLedger(p.result)
 	})
 
-	if p.compileErr != nil {
-		return numscript.Vars{}, p.program, p.compileErr
+	return p.compileErr
+}
+
+// compile caches the program and binds the order's variables independently.
+func (p *parsedScript) compile(vars map[string]string) (numscript.Vars, numscript.CompiledProgram, error) {
+	if err := p.compileSource(); err != nil {
+		return numscript.Vars{}, p.program, err
 	}
 
 	encoded, err := p.encoder.Encode(vars)
 
 	return encoded, p.program, err
+}
+
+func compileFailureReason(err error) string {
+	if _, missing := errors.AsType[numscript.CompilerMissingVariable](err); missing {
+		return domain.ErrReasonNumscriptExecutionError
+	}
+	if denied, ok := errors.AsType[numscript.CompilerDeniedFeature](err); ok {
+		switch denied.FlagName {
+		case "experimental-asset-scaling":
+			return domain.ErrNumscriptScalingUnsupported.Reason()
+		case "experimental-scoped-function":
+			return domain.ErrScopedBalanceUnsupported.Reason()
+		}
+	}
+
+	return domain.ErrReasonNumscriptCompileError
 }
 
 // scriptStore serves the ledger's balances and account metadata to the
@@ -443,19 +464,7 @@ func (s *LedgerState) planScript(ct *servicepb.CreateTransactionPayload, ov *sav
 
 	encoded, program, compileErr := parsed.compile(vars)
 	if compileErr != nil {
-		reason := domain.ErrReasonNumscriptCompileError
-		_, isMissing := errors.AsType[numscript.CompilerMissingVariable](compileErr)
-		experimental, isExperimental := errors.AsType[numscript.CompilerExperimentalFeature](compileErr)
-		unimplemented, isUnimplemented := errors.AsType[numscript.CompilerFeatureNotImplemented](compileErr)
-		switch {
-		case isMissing:
-			reason = domain.ErrReasonNumscriptExecutionError
-		case isExperimental && experimental.FlagName == "experimental-asset-scaling",
-			isUnimplemented && unimplemented.Feature == "scaling":
-			reason = domain.ErrNumscriptScalingUnsupported.Reason()
-		}
-
-		return scriptPlan{reason: reason, refused: true, version: version}
+		return scriptPlan{reason: compileFailureReason(compileErr), refused: true, version: version}
 	}
 
 	store := &scriptStore{s: s, deltas: deltas, force: ct.GetForce()}
@@ -752,11 +761,48 @@ func (g GlobalState) Admit(bulk Bulk) Admission {
 	return g.admitScripts(bulk)
 }
 
+func staticScriptFailure(bulk Bulk) string {
+	for _, req := range bulk.Requests {
+		if save := req.GetSaveNumscript(); save != nil {
+			if save.GetContent() != "" {
+				parsed := parseScript(save.GetContent())
+				if !parsed.parseErr {
+					if err := parsed.compileSource(); err != nil {
+						return compileFailureReason(err)
+					}
+				}
+			}
+
+			continue
+		}
+
+		ct := req.GetApply().GetAction().GetCreateTransaction()
+		script := ct.GetScript()
+		if script.GetPlain() == "" || ct.GetScriptReference() != nil ||
+			len(ct.GetPostings()) != 0 || (bulk.IdempotencyKey != "" && skipsOnReference(req)) {
+			continue
+		}
+		parsed := parseScript(script.GetPlain())
+		if parsed.parseErr {
+			return domain.ErrReasonNumscriptParseError
+		}
+		if _, _, err := parsed.compile(script.GetVars()); err != nil {
+			return compileFailureReason(err)
+		}
+	}
+
+	return ""
+}
+
 func (g GlobalState) admitScripts(bulk Bulk) (admission Admission) {
 	if !slices.ContainsFunc(bulk.Requests, func(req *servicepb.Request) bool {
-		return IsScripted(req.GetApply().GetAction().GetCreateTransaction())
+		return req.GetSaveNumscript() != nil || IsScripted(req.GetApply().GetAction().GetCreateTransaction())
 	}) {
 		return Admission{}
+	}
+
+	if reason := staticScriptFailure(bulk); reason != "" {
+		return Admission{reason: reason}
 	}
 
 	scratch := g.clone()

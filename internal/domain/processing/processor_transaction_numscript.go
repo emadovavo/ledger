@@ -32,14 +32,12 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 	// true, the store returns unlimited balances to bypass balance checks.
 	var vmSource numscript.ValueSource = &scopeValueSource{store: s, ledgerName: ledgerName}
 	if p.verifyExecution {
-		p.preparationReads.VerifyExecution(func(kind domain.PreparationReadKind, key domain.PreparationReadKey) bool {
+		p.preparationReads.VerifyExecution(func(_ domain.PreparationReadKind, key domain.PreparationReadKey) bool {
 			switch key := key.(type) {
 			case domain.VolumeKey:
-				return s.IsCovered(dal.SubAttrVolume, key) &&
-					(kind != domain.PreparationExecutionVolume || s.IsCovered(dal.SubAttrAccountIncarnation, key.AccountKey))
+				return s.IsCovered(dal.SubAttrVolume, key)
 			case domain.MetadataKey:
-				return s.IsCovered(dal.SubAttrMetadata, key) &&
-					(kind != domain.PreparationExecutionMetadata || s.IsCovered(dal.SubAttrAccountIncarnation, key.AccountKey))
+				return s.IsCovered(dal.SubAttrMetadata, key)
 			default:
 				return false
 			}
@@ -60,10 +58,12 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 
 		return nil, execErr
 	}
-	var executionJournal *domain.PreparationReadJournal
 	if p.verifyExecution {
-		executionJournal = p.preparationReads
+		if err := p.preparationReads.Complete(); err != nil {
+			return nil, err
+		}
 	}
+	inputChanged := p.verifyExecution && p.preparationReads.ExecutionInputChanged()
 
 	// Convert numscript postings to commonpb postings and update buffer
 	postings := make([]*commonpb.Posting, len(result.Postings))
@@ -123,8 +123,8 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 		// Update source output (money going out)
 		sourceKey := domain.NewVolumeKey(ledgerName, posting.Source, posting.Asset, posting.Color)
 
-		if err := executionJournal.TraceExecutionEffect(domain.PreparationExecutionVolume, sourceKey); err != nil {
-			return nil, err
+		if inputChanged && !coversScriptOutput(s, dal.SubAttrVolume, sourceKey, sourceKey.AccountKey) {
+			return nil, domain.ErrStaleInputsResolution
 		}
 
 		sourceReader, err := readVolumeOrZero(s, sourceKey)
@@ -163,8 +163,8 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 		// Update destination input (money coming in)
 		destKey := domain.NewVolumeKey(ledgerName, posting.Destination, posting.Asset, posting.Color)
 
-		if err := executionJournal.TraceExecutionEffect(domain.PreparationExecutionVolume, destKey); err != nil {
-			return nil, err
+		if inputChanged && !coversScriptOutput(s, dal.SubAttrVolume, destKey, destKey.AccountKey) {
+			return nil, domain.ErrStaleInputsResolution
 		}
 
 		destReader, err := readVolumeOrZero(s, destKey)
@@ -268,6 +268,12 @@ func (p *numscriptPostingProducer) produceExecution(s Scope, ledgerName string, 
 		TransactionMetadata: txMeta,
 		AccountsMetadata:    accountsMeta,
 	}, nil
+}
+
+// Changed VM inputs may produce a new output. Check coverage before touching
+// the corresponding key. The normal scope gate still guards every access.
+func coversScriptOutput(s Scope, kind byte, key CoverageKey, account domain.AccountKey) bool {
+	return s.IsCovered(kind, key) && s.IsCovered(dal.SubAttrAccountIncarnation, account)
 }
 
 // replanFailedScript repeats a failed compilation or VM execution without

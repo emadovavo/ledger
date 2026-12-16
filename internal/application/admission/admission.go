@@ -1945,6 +1945,56 @@ func (a *Admission) classifyResolutionFailure(order *raftcmdpb.Order, cause erro
 	return a.markPreloadUnavailable(order), nil
 }
 
+// validateBatchNumscriptCompilation checks all static admission refusals before
+// state-dependent preparation can stop the scan. A keyed reference skip and
+// a library selector are decided with the FSM's current state.
+func (a *Admission) validateBatchNumscriptCompilation(orders []*raftcmdpb.Order, hasIdempotencyKey bool) (map[int]*numscript.CompiledScript, error) {
+	var compiled map[int]*numscript.CompiledScript
+	for i, order := range orders {
+		ls := order.GetLedgerScoped()
+		if save := ls.GetSaveNumscript(); save != nil {
+			if err := a.numscriptCache.ValidateSaveCompilation(save.GetContent()); err != nil {
+				return nil, &domain.BusinessError{Err: err}
+			}
+
+			continue
+		}
+
+		apply := ls.GetApply()
+		if hasIdempotencyKey && skipsOnReferenceConflict(apply) {
+			continue
+		}
+
+		var script *commonpb.Script
+		switch data := apply.GetData().(type) {
+		case *raftcmdpb.LedgerApplyOrder_CreateTransaction:
+			if len(data.CreateTransaction.GetPostings()) == 0 && data.CreateTransaction.GetNumscriptReference().GetName() == "" {
+				script = data.CreateTransaction.GetScript()
+			}
+		case *raftcmdpb.LedgerApplyOrder_ExecuteNumscript:
+			if data.ExecuteNumscript.GetNumscriptReference().GetName() == "" {
+				script = data.ExecuteNumscript.GetScript()
+			}
+		}
+
+		if script.GetPlain() == "" {
+			continue
+		}
+
+		program, err := numscript.CompileFromText(a.numscriptCache, script.GetPlain(), script.GetVars())
+		if err != nil {
+			return nil, &domain.BusinessError{Err: err}
+		}
+
+		if compiled == nil {
+			compiled = make(map[int]*numscript.CompiledScript)
+		}
+		compiled[i] = program
+	}
+
+	return compiled, nil
+}
+
 // resolveScriptsAndEnrichNeeds resolves ScriptReferences and discovers volume/metadata
 // dependencies from all script-based CreateTransaction orders. It enriches the given
 // Coverage with the discovered dependencies so that a single Build call covers everything.
@@ -1952,6 +2002,11 @@ func (a *Admission) classifyResolutionFailure(order *raftcmdpb.Order, cause erro
 // This runs after extractPreloadNeeds (which preloads caller-supplied accountMetadata
 // keys but skips posting-driven volumes for script-based orders) and before Build.
 func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*raftcmdpb.Order, overlay *bulkOverlay, p *plan.Coverage, perOrder []*plan.Coverage, hasIdempotencyKey bool) error {
+	compiled, err := a.validateBatchNumscriptCompilation(orders, hasIdempotencyKey)
+	if err != nil {
+		return err
+	}
+
 	// effects accumulates the state changes of orders already processed in this
 	// atomic batch so each subsequent order resolves against the state the FSM
 	// will see when it reaches that order — pre-batch storage plus predecessors'
@@ -2208,15 +2263,20 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 
 		valueSource := &admissionValueSource{admission: a, ledgerName: ledgerName, effects: effects}
 
-		discovered, err := numscript.PrepareNumscriptDependencies(
-			a.numscriptCache,
-			scriptText,
-			scriptVars,
-			ledgerName,
-			valueSource,
-			createTx.CreateTransaction.GetForce(),
-			&journal,
-		)
+		var discovered *numscript.DiscoveryResult
+		if program := compiled[orderIdx]; program != nil {
+			discovered, err = program.PrepareDependencies(ledgerName, valueSource, createTx.CreateTransaction.GetForce(), &journal)
+		} else {
+			discovered, err = numscript.PrepareNumscriptDependencies(
+				a.numscriptCache,
+				scriptText,
+				scriptVars,
+				ledgerName,
+				valueSource,
+				createTx.CreateTransaction.GetForce(),
+				&journal,
+			)
+		}
 		if err != nil {
 			if failure, oversized := errors.AsType[*domain.ErrExecutionPlanTooLarge](err); oversized {
 				if !markPreparationReadLimit(order, failure) {
@@ -2258,7 +2318,6 @@ func (a *Admission) resolveScriptsAndEnrichNeeds(ctx context.Context, orders []*
 			//   - a script that read a balance or metadata value on its way to
 			//     the failure. With another value the order can fail elsewhere,
 			//     or be forwarded, and the batch freeze another order's refusal.
-			// A predicted skip is forwarded with or without a key.
 			terminal := planningFailureIsTerminal(err)
 			fsmDecides := skip && !terminal
 			if !fsmDecides {
@@ -2340,11 +2399,10 @@ func declareScriptCoverage(p, orderNeeds *plan.Coverage, discovered *numscript.D
 		addVolumeNeed(orderNeeds, key.LedgerName, key.Account, key.Asset, key.Color)
 	}
 
-	// Metadata reads must be preloaded so Numscript's meta() reads
-	// through the coverage gate resolve from cache. Metadata
-	// writes must be preloaded too: the apply path captures the
-	// previous value before writing (indexbuilder relies on it, #186)
-	// via a coverage-gated read.
+	// meta() needs covered values in memory. Admission also declares
+	// predicted metadata destinations and their account incarnations.
+	// The FSM stages metadata assignments directly; the indexer resolves
+	// the previous value from its reverse map.
 	for key := range discovered.ReadMetadata {
 		canonical := key.Bytes()
 		p.Add(dal.SubAttrMetadata, canonical)

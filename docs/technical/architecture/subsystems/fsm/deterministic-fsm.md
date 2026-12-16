@@ -327,15 +327,16 @@ To decide Preload correctly, Admission needs **ahead-of-time** information about
 
 Admission runs one Numscript VM simulation against the batch overlay.
 The VM reads balances and metadata through a recording value source.
-The reads and the keys needed for the VM's outputs determine the preload
-coverage. The simulation also supplies the balance deltas and metadata
-writes needed to prepare later orders.
+The VM reads and the volume reads needed to apply postings determine which
+values must be available in memory. The simulation also supplies the balance
+deltas and metadata writes needed to prepare later orders.
 
-Scope-qualified reads and effects are rejected when reached during
-execution. Balances are keyed by color. With `force`, the VM returns the
+Ledger denies the scope construct during compilation. Scope-qualified reads
+and effects also fail at runtime. Balances are keyed by color. With `force`, the VM returns the
 synthetic maximum balance and continues to read real metadata. For
-`EXECUTION_READY`, apply uses current covered inputs and verifies effects
-at their scoped accesses. See [ordered preparation reads](preload.md#ordered-preparation-reads).
+`EXECUTION_READY`, apply uses current covered inputs. The
+[ordered preparation reads contract](preload.md#ordered-preparation-reads)
+defines the checks for posting volumes and account-metadata assignments.
 
 ### 7.3 Deterministic Preload decision rule
 
