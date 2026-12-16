@@ -87,3 +87,9 @@
   checkpoint cannot be served reports `CHECKPOINT_COMMITTED_NOT_READY`.
   [Query checkpoint readiness and keyed replay](../technical/architecture/subsystems/read-path/query-checkpoints.md#readiness-and-error-contract)
   describe the response behavior.
+
+## Audit index configuration
+
+- `ledger run` removes `--disable-audit-index`. Remove the flag from launch
+  arguments. A fresh bucket starts with an empty audit index registry.
+  Manage indexes with the [bucket index commands](../technical/architecture/subsystems/indexer/audit-indexes.md).
