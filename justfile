@@ -599,6 +599,8 @@ generate-proto:
         misc/proto/events.proto \
         misc/proto/restore.proto \
         misc/proto/proposal.proto
+    protoc --go_out=. --go_opt=module=github.com/formancehq/ledger/v3 \
+        -I misc/proto misc/proto/wal_membership.proto
     go run ./scripts/fix-vtproto-capability-length.go
 
 test-rpcauth-generator:

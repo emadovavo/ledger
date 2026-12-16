@@ -14,3 +14,7 @@ this package's tests and Ledger's WAL tests. The changes to individual files
 are marked in their source.
 
 Upstream source: https://github.com/etcd-io/etcd/tree/fa584c3d18508839a18415675572391aeacd0646/server/storage/wal
+
+Ledger adds `MembershipStateType`, a single record for commit and membership
+coverage. It uses the original framing and CRC checks. The snapshot scan,
+replay, verifier and segment rollover all handle that record type.

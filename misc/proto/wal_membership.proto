@@ -1,0 +1,23 @@
+syntax = "proto3";
+
+package wal_membership;
+
+option go_package = "github.com/formancehq/ledger/v3/internal/proto/walmembershippb";
+
+// Local to a single WAL generation and snapshot. Never sent to a peer.
+message MembershipCheckpoint {
+  optional uint64 snapshot_index = 1;
+  optional uint64 snapshot_term = 2;
+  optional uint64 membership_index = 3;
+  // Serialized etcd raftpb.ConfState.
+  bytes conf_state = 4;
+}
+
+// Published in one WAL record at the commit boundary and copied at segment rotation.
+message RaftStateRecord {
+  // Serialized etcd raftpb.HardState.
+  bytes hard_state = 1;
+  // Serialized etcd raftpb.ConfState.
+  bytes conf_state = 2;
+  optional uint64 membership_index = 3;
+}

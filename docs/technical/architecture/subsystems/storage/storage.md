@@ -106,7 +106,7 @@ data/
 └── runtime/ (Pebble)
 ```
 
-**Note**: The HardState is persisted inside the etcd WAL itself, not in a separate file.
+The WAL generation records its format in segment metadata. Once the commit covers an ordinary membership change, a single WAL record persists HardState, ConfState, and the membership index together. Segment rollover copies that combined record.
 
 > **⚡ Performance Recommendation**: The WAL directory (`data/raft/`) should be placed on a fast disk (SSD/NVMe) for optimal performance. WAL writes are synchronous and on the critical path of every write operation. Using a slow disk (HDD) will significantly impact write latency and throughput. In production environments, consider using a dedicated fast disk for the WAL directory separate from the data directory.
 
@@ -141,14 +141,14 @@ does not append the Ready entries or HardState to the old WAL. When Raft
 accepts the received snapshot, `ApplySnapshot` writes its full snapshot
 file, then prepares a new WAL containing a snapshot record, the Ready
 HardState (term, vote and commit), and only the same Ready entries after the
-snapshot index. It syncs that WAL before retiring the old one. The in-memory
-log is replaced only after the new WAL is active and `ReadAll` confirms it is
-readable. This read does not compare the recovered HardState or entry suffix
-with the Ready. The node then installs the FSM
-snapshot and releases peer and storage acknowledgements.
+snapshot index. The incoming snapshot supplies configuration at that index.
+The candidate WAL is synced before retiring the old directory. The in-memory
+log is replaced after the new WAL is active and `ReadAll` confirms it is
+readable. The node then installs the FSM snapshot and releases peer and
+storage acknowledgements.
 
-The active path remains `raft/etcd/`, readable by older RC binaries. The
-replacement is prepared at `raft/etcd.next/`. After the new WAL is durable,
+The active path is `raft/etcd/`. The replacement is prepared at
+`raft/etcd.next/`. After the new WAL is durable,
 the node stops the old WAL purger and closes the old WAL while `etcd/` still
 names it. This stops the old file pipeline before the path is reused. The
 node then renames `etcd/` to `etcd.previous/`, syncs the parent directory,
@@ -160,8 +160,8 @@ snapshot. Ordinary Ready persistence does not create a new WAL.
 
 | Interruption point | Restart source |
 | --- | --- |
-| Before the first rename | Existing `etcd/`; an orphan snapshot file or `etcd.next/` is ignored |
-| Between renames | Complete `etcd.next/` is promoted to `etcd/`; `etcd.previous/` remains as fallback |
+| Before the first rename | Existing `etcd/` and its checkpoint; an orphan snapshot file or `etcd.next/` is ignored |
+| Between renames | Complete `etcd.next/` and its checkpoint are promoted to `etcd/`; `etcd.previous/` remains as fallback |
 | After the second rename | New `etcd/`; the previous directory is removed after successful replay |
 
 If an error occurs before the first rename, the in-memory WAL state remains

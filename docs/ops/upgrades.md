@@ -144,6 +144,17 @@ configuration changes but before its binary is upgraded, it may fail to start
 until upgraded. Persisted, Raft, snapshot, backup, and audit formats and gRPC
 protocol revision 40 are unchanged.
 
+## Local Raft membership checkpoints
+
+RC.7 starts on fresh volumes. Its WAL format records the committed index and
+membership configuration together. The binary rejects earlier WAL generations
+and earlier binaries cannot read the new WAL. Retain the old volumes and use
+their matching binary for rollback under the fresh-volume cutover.
+
+When moving a node's WAL volume within RC.7 or a later supported release, keep
+any `MEMBERSHIP_CHECKPOINT` marker and `membership/` directory with the WAL
+generation. These files record force removals local to that node.
+
 ## Release requirement from v3.0.0-rc.1
 
 `v3.0.0-rc.1` is the first supported v3 persisted-state baseline, except for

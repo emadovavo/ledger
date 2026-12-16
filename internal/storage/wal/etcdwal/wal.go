@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Modified by Formance for integration with Ledger.
+// Modified by Formance to persist Raft membership with HardState.
 package wal
 
 import (
@@ -33,6 +33,9 @@ import (
 	"go.etcd.io/raft/v3"
 	"go.etcd.io/raft/v3/raftpb"
 	"go.uber.org/zap"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/formancehq/ledger/v3/internal/proto/walmembershippb"
 )
 
 const (
@@ -41,6 +44,7 @@ const (
 	StateType
 	CrcType
 	SnapshotType
+	MembershipStateType
 
 	// warnSyncDuration is the amount of time allotted to an fsync before
 	// logging a warning.
@@ -78,8 +82,9 @@ type WAL struct {
 	// dirFile is a fd for the wal directory for syncing on Rename
 	dirFile *os.File
 
-	metadata []byte            // metadata recorded at the head of each WAL
-	state    *raftpb.HardState // hardstate recorded at the head of WAL
+	metadata   []byte            // metadata recorded at the head of each WAL
+	state      *raftpb.HardState // hardstate recorded at the head of WAL
+	membership *MembershipState  // configuration published with state and carried across segments
 
 	start     *walpb.Snapshot // snapshot to start reading
 	decoder   Decoder         // decoder to Decode records
@@ -93,6 +98,40 @@ type WAL struct {
 
 	locks []*fileutil.LockedFile // the locked files the WAL holds (the name is increasing)
 	fp    *filePipeline
+}
+
+// MembershipState is the local Raft configuration at the last covered index.
+type MembershipState struct {
+	ConfState *raftpb.ConfState
+	Index     uint64
+}
+
+// Membership returns the configuration in the most recent combined state record.
+func (w *WAL) Membership() *MembershipState {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	return w.membership
+}
+
+func decodeMembershipState(data []byte) (*raftpb.HardState, *MembershipState, error) {
+	record := &walmembershippb.RaftStateRecord{}
+	if err := proto.Unmarshal(data, record); err != nil {
+		return nil, nil, fmt.Errorf("decode WAL membership state: %w", err)
+	}
+	state := &raftpb.HardState{}
+	if err := proto.Unmarshal(record.GetHardState(), state); err != nil {
+		return nil, nil, fmt.Errorf("decode WAL HardState with membership: %w", err)
+	}
+	if record.MembershipIndex == nil || record.GetMembershipIndex() > state.GetCommit() || raft.IsEmptyHardState(state) {
+		return nil, nil, errors.New("invalid WAL membership index or HardState")
+	}
+	cs := &raftpb.ConfState{}
+	if err := proto.Unmarshal(record.GetConfState(), cs); err != nil {
+		return nil, nil, fmt.Errorf("decode WAL ConfState: %w", err)
+	}
+
+	return state, &MembershipState{ConfState: cs, Index: record.GetMembershipIndex()}, nil
 }
 
 // Create creates a WAL ready for appending records. The given metadata is
@@ -505,6 +544,7 @@ func (w *WAL) ReadAll() (metadata []byte, state *raftpb.HardState, ents []*raftp
 	decoder := w.decoder
 
 	var match bool
+	var membership *MembershipState
 	for err = decoder.Decode(rec); err == nil; err = decoder.Decode(rec) {
 		switch rec.GetType() {
 		case EntryType:
@@ -526,7 +566,15 @@ func (w *WAL) ReadAll() (metadata []byte, state *raftpb.HardState, ents []*raftp
 			w.enti = e.GetIndex()
 
 		case StateType:
+			if membership != nil {
+				return nil, state, nil, errors.New("plain HardState after membership state record")
+			}
 			state = MustUnmarshalState(rec.GetData())
+		case MembershipStateType:
+			state, membership, err = decodeMembershipState(rec.GetData())
+			if err != nil {
+				return nil, state, nil, err
+			}
 
 		case MetadataType:
 			if metadata != nil && !bytes.Equal(metadata, rec.GetData()) {
@@ -610,6 +658,8 @@ func (w *WAL) ReadAll() (metadata []byte, state *raftpb.HardState, ents []*raftp
 	w.start = &walpb.Snapshot{}
 
 	w.metadata = metadata
+	w.state = state
+	w.membership = membership
 
 	if w.tail() != nil {
 		// create encoder (chain crc with the decoder), enable appending
@@ -635,11 +685,21 @@ func (w *WAL) LatestSnapshotEntry() (*walpb.Snapshot, error) {
 // ValidSnapshotEntries returns all the valid snapshot entries in the wal logs in the given directory.
 // Snapshot entries are valid if their index is less than or equal to the most recent committed hardstate.
 func ValidSnapshotEntries(lg *zap.Logger, walDir string) ([]*walpb.Snapshot, error) {
+	return validSnapshotEntries(lg, walDir, nil)
+}
+
+// ValidSnapshotEntriesForFormat verifies the segment format before accepting
+// snapshots or allowing the caller to reopen the WAL for writing.
+func ValidSnapshotEntriesForFormat(lg *zap.Logger, walDir string, metadata []byte) ([]*walpb.Snapshot, error) {
+	return validSnapshotEntries(lg, walDir, metadata)
+}
+
+func validSnapshotEntries(lg *zap.Logger, walDir string, metadata []byte) ([]*walpb.Snapshot, error) {
 	const maxReadAttempts = 3
 
 	var lastErr error
 	for attempt := 1; attempt <= maxReadAttempts; attempt++ {
-		snaps, err := validSnapshotEntries(lg, walDir)
+		snaps, err := scanSnapshotEntries(lg, walDir, metadata)
 		if err == nil {
 			return snaps, nil
 		}
@@ -661,7 +721,7 @@ func ValidSnapshotEntries(lg *zap.Logger, walDir string) ([]*walpb.Snapshot, err
 	return nil, lastErr
 }
 
-func validSnapshotEntries(lg *zap.Logger, walDir string) ([]*walpb.Snapshot, error) {
+func scanSnapshotEntries(lg *zap.Logger, walDir string, metadata []byte) ([]*walpb.Snapshot, error) {
 	var snaps []*walpb.Snapshot
 	state := &raftpb.HardState{}
 	var err error
@@ -686,15 +746,26 @@ func validSnapshotEntries(lg *zap.Logger, walDir string) ([]*walpb.Snapshot, err
 
 	// create a new decoder from the readers on the WAL files
 	decoder := NewDecoder(rs...)
+	formatSeen := false
 
 	for err = decoder.Decode(rec); err == nil; err = decoder.Decode(rec) {
 		switch rec.GetType() {
+		case MetadataType:
+			if metadata != nil && !bytes.Equal(metadata, rec.GetData()) {
+				return nil, fmt.Errorf("unsupported Ledger WAL format %q", rec.GetData())
+			}
+			formatSeen = true
 		case SnapshotType:
 			loadedSnap := &walpb.Snapshot{}
 			pbutil.MustUnmarshalMessage(loadedSnap, rec.GetData())
 			snaps = append(snaps, loadedSnap)
 		case StateType:
 			state = MustUnmarshalState(rec.GetData())
+		case MembershipStateType:
+			state, _, err = decodeMembershipState(rec.GetData())
+			if err != nil {
+				return nil, err
+			}
 		case CrcType:
 			crc := decoder.LastCRC()
 			// current crc of decoder must match the crc of the record.
@@ -704,6 +775,9 @@ func validSnapshotEntries(lg *zap.Logger, walDir string) ([]*walpb.Snapshot, err
 			}
 			decoder.UpdateCRC(rec.GetCrc())
 		}
+	}
+	if metadata != nil && !formatSeen {
+		return nil, errors.New("missing Ledger WAL format metadata")
 	}
 	// We do not have to read out all the WAL entries
 	// as the decoder is opened in read mode.
@@ -791,6 +865,11 @@ func Verify(lg *zap.Logger, walDir string, snap *walpb.Snapshot) (*raftpb.HardSt
 		case EntryType:
 		case StateType:
 			pbutil.MustUnmarshalMessage(state, rec.GetData())
+		case MembershipStateType:
+			state, _, err = decodeMembershipState(rec.GetData())
+			if err != nil {
+				return nil, err
+			}
 		default:
 			return nil, fmt.Errorf("unexpected block type %d", rec.GetType())
 		}
@@ -1019,14 +1098,35 @@ func (w *WAL) saveState(s *raftpb.HardState) error {
 	if raft.IsEmptyHardState(s) {
 		return nil
 	}
+	rec := &walpb.Record{Type: new(StateType), Data: pbutil.MustMarshalMessage(s)}
+	if w.membership != nil {
+		rec.Type = new(MembershipStateType)
+		rec.Data = pbutil.MustMarshalMessage(&walmembershippb.RaftStateRecord{
+			HardState: rec.GetData(), ConfState: pbutil.MustMarshalMessage(w.membership.ConfState),
+			MembershipIndex: new(w.membership.Index),
+		})
+	}
+	if err := w.encoder.encode(rec); err != nil {
+		return err
+	}
 	w.state = s
-	b := pbutil.MustMarshalMessage(s)
-	rec := &walpb.Record{Type: new(StateType), Data: b}
 
-	return w.encoder.encode(rec)
+	return nil
 }
 
 func (w *WAL) Save(st *raftpb.HardState, ents []*raftpb.Entry) error {
+	return w.save(st, ents, nil)
+}
+
+func (w *WAL) SaveWithMembership(st *raftpb.HardState, ents []*raftpb.Entry, membership *MembershipState) error {
+	if membership == nil || membership.ConfState == nil || membership.Index > st.GetCommit() || raft.IsEmptyHardState(st) {
+		return errors.New("invalid membership state for WAL commit")
+	}
+
+	return w.save(st, ents, membership)
+}
+
+func (w *WAL) save(st *raftpb.HardState, ents []*raftpb.Entry, membership *MembershipState) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
@@ -1041,13 +1141,16 @@ func (w *WAL) Save(st *raftpb.HardState, ents []*raftpb.Entry) error {
 		w.state = &raftpb.HardState{}
 	}
 
-	mustSync := raft.MustSync(st, w.state, len(ents))
+	mustSync := membership != nil || raft.MustSync(st, w.state, len(ents))
 
 	// TODO(xiangli): no more reference operator
 	for i := range ents {
 		if err := w.saveEntry(ents[i]); err != nil {
 			return err
 		}
+	}
+	if membership != nil {
+		w.membership = membership
 	}
 	if err := w.saveState(st); err != nil {
 		return err
