@@ -23,4 +23,6 @@ jobs:
           file: Dockerfile
           platforms: linux/amd64
           push: true
-          tags: ghcr.io/emadovavo/ledger:rc5-restart-peer
+          tags: |
+            ghcr.io/emadovavo/ledger:rc5-restart-peer
+            ghcr.io/emadovavo/ledger:v3.0.0-beta.1
